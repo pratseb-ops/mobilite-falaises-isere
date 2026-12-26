@@ -23,9 +23,10 @@ La liste des falaises vient de ffmect38.fr. Pour un autre territoire, modifiez `
 |---|---|
 | [Transitous](https://transitous.org) (moteur MOTIS) | Itinéraires et horaires ([sources des données](https://transitous.org/sources/)) |
 | [Valhalla](https://valhalla.github.io/valhalla/) et [OSRM](https://project-osrm.org) (serveurs FOSSGIS), [BRouter](https://brouter.de) | Tracés à vélo |
-| [Open-Meteo](https://open-meteo.com), IGN, Valhalla | Altitudes |
+| [Open-Meteo](https://open-meteo.com) (CC BY 4.0, données Copernicus), IGN, Valhalla | Altitudes |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright), Plan IGN, [OpenTopoMap](https://opentopomap.org) | Fonds de carte |
 | API Adresse (data.gouv.fr) | Recherche d'adresses |
+| [FFME Isère](https://ffmect38.fr) | Liste des falaises et réglementation |
 | [Leaflet](https://leafletjs.com) | Affichage de la carte |
 | [Tabler Icons](https://tabler.io/icons) (licence MIT) | Symboles |
 

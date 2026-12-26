@@ -11,9 +11,8 @@
   cette licence, notamment en conservant cette mention et en diffusant les versions modifiées
   sous la même licence (ou une licence compatible). Le code est fourni sans garantie.
 
-  Services tiers : ce widget interroge des services externes (Transitous, OpenStreetMap,
-  OpenTopoMap, Open-Meteo, IGN Géoplateforme, BRouter, FOSSGIS, API Adresse, ffmect38.fr) soumis à leurs
-  propres conditions d'utilisation, que la licence ci-dessus ne modifie pas.
+  Services tiers : ce widget interroge des services externes, cités sous la carte (bloc « nw-credits »,
+  à conserver) et soumis à leurs propres conditions d'utilisation, que la licence ci-dessus ne modifie pas.
 -->
 <div id="mobilites-m-widget-ffme38">
   <style>
@@ -191,6 +190,8 @@
     .nw-pick-btn.active{background:#e65100;border-color:#e65100;color:#fff}
     .nw-pick-banner{display:none;background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #e65100;color:#7c2d12;padding:10px 12px;border-radius:6px;font-size:.88rem;margin-top:16px;font-weight:600}
     .nw-pick-banner button{margin-left:10px;padding:2px 8px;border:1px solid #e65100;background:#fff;color:#e65100;border-radius:4px;font-weight:600;cursor:pointer}
+    .nw-credits{margin-top:10px;font-size:.78rem;line-height:1.5;color:#486581}
+    .nw-credits a{color:#005587;text-decoration:underline}
     .nw-picking .leaflet-container,.nw-picking #nw-map{cursor:crosshair!important}
   </style>
 
@@ -288,6 +289,17 @@
         <div class="nw-legend-item"><img class="nw-legend-pin" src="https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png" alt="">Arrêt / correspondance</div>
       </div>
     </div>
+  </div>
+
+  <!-- Liste unique des services utilisés (même liste dans le README). Transitous et Open-Meteo exigent une mention visible : à conserver -->
+  <div class="nw-credits">
+    Itinéraires : <a href="https://transitous.org" target="_blank" rel="noopener">Transitous</a> (<a href="https://transitous.org/sources/" target="_blank" rel="noopener">sources des données</a>, <a href="https://transitous.org/donate/" target="_blank" rel="noopener">faire un don</a>), <a href="https://valhalla.github.io/valhalla/" target="_blank" rel="noopener">Valhalla</a> et <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a> (FOSSGIS), <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>
+    • Relief : <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.fr" target="_blank" rel="noopener">CC BY 4.0</a>, données Copernicus), IGN, Valhalla
+    • Adresses : API Adresse (data.gouv.fr)
+    • Cartes : © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, Plan IGN © <a href="https://geoservices.ign.fr" target="_blank" rel="noopener">IGN</a>, <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)
+    • Falaises : <a href="https://ffmect38.fr" target="_blank" rel="noopener">FFME Isère</a>
+    • Affichage : <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>, <a href="https://tabler.io/icons" target="_blank" rel="noopener">Tabler Icons</a> (MIT)<br>
+    © Sébastien Prat, code open source (<a href="https://interoperable-europe.ec.europa.eu/sites/default/files/custom-page/attachment/eupl_v1.2_fr.pdf" target="_blank" rel="noopener">EUPL 1.2</a>)
   </div>
 
 <div id="nw-results"></div>
@@ -2036,6 +2048,19 @@ function encodePolyline(latlngs, precision) {
         return '<div class="nw-loading" role="status"><span class="nw-spinner" aria-hidden="true"></span><span>Calcul en cours : ' + escapeHtml(selectMode.options[selectMode.selectedIndex].text.trim()) + '…</span></div>';
       }
       // Symboles au trait : Tabler Icons (licence MIT), intégrés au fichier. Sans libellé, ils sont ignorés par les lecteurs d'écran.
+      /* Licence des symboles Tabler Icons (https://tabler.io/icons), à conserver avec eux :
+         MIT License - Copyright (c) 2020-2026 Paweł Kuna
+         Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+         documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+         the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+         to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+         The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+         the Software.
+         THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+         THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+         AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+         CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+         DEALINGS IN THE SOFTWARE. */
       var ICON_PATHS = {
         cable: '<path d="M4 5l16 -2m-8 1v10m-5.106 -6h10.306c2.45 3 2.45 9 -.2 12h-10.106c-2.544 -3 -2.544 -9 0 -12zm-1.894 6h14"/>',
         locate: '<path d="M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0 -16 0"/><path d="M12 2l0 2"/><path d="M12 20l0 2"/><path d="M20 12l2 0"/><path d="M2 12l2 0"/>',
