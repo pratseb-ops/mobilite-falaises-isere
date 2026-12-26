@@ -35,6 +35,10 @@ Ces services ont leurs propres conditions d'utilisation. Avant de réutiliser ce
 
 Les horaires dépendent des données transmises par les transporteurs : vérifiez-les avant de partir. La marche d'approche jusqu'au pied des voies n'est pas toujours comptée.
 
+## Développement
+
+Code développé avec l'aide de [Claude](https://claude.com) (Anthropic).
+
 ## Licence
 
 © 2026 Sébastien Prat. Code sous licence [EUPL 1.2](LICENSE) (Licence publique de l'Union européenne).
