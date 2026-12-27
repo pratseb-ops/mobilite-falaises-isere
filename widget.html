@@ -318,7 +318,7 @@
       var TRAJETS_COMPACTS = true;
 
       var FLUX_JSON_FALAISES   = "https://ffmect38.fr/map-data/?terms=&type=&status=&zone=";
-      var API_TRANSITOUS_PLAN  = "https://api.transitous.org/api/v1/plan";
+      var API_TRANSITOUS_PLAN  = "https://api.transitous.org/api/v6/plan";
       var API_ELEVATION_URL    = "https://api.open-meteo.com/v1/elevation";
       var API_ADRESSE_URL      = "https://api-adresse.data.gouv.fr/search/";
       var API_ADRESSE_REVERSE  = "https://api-adresse.data.gouv.fr/reverse/";
@@ -508,6 +508,9 @@
         }
         return pts;
       }
+
+      // Nom de ligne à afficher : « displayName » depuis la v4 de l'API (« routeShortName » y est vide ou technique pour les trains)
+      function lineName(leg) { return leg.displayName || leg.routeShortName || leg.route || ""; }
 
       function isWalkLeg(mode) { return mode === "WALK" || mode === "FOOT"; }
       function isBikeLeg(mode) { return mode === "BICYCLE" || mode === "BIKE" || mode === "RENTAL"; }
@@ -743,7 +746,7 @@
           itinerary.legs.forEach(function(leg) {
             if (isTransitLeg(leg)) {
               var lm = String(leg.mode || "").toUpperCase();
-              var lname = (translateMode(lm) + " " + (leg.routeShortName || leg.route || "")).trim();
+              var lname = (translateMode(lm) + " " + lineName(leg)).trim();
               var tS = getLegStartMs(leg), tE = getLegEndMs(leg);
               addStop(leg.from, "Montée" + (tS ? " " + formatTimestampTime(tS) : "") + " - " + lname);
               addStop(leg.to, "Descente" + (tE ? " " + formatTimestampTime(tE) : "") + " - " + lname);
@@ -759,7 +762,7 @@
               var sec = getLegDurationSec(leg);
               var denivTxt = denivLabel(leg);
               var durLabel = sec > 0 ? " (" + formatDuration(sec) + denivTxt + ")" : "";
-              var lineNum = leg.routeShortName || leg.route || "";
+              var lineNum = lineName(leg);
               var label = isTransitLeg(leg)
                 ? translateMode(m) + (lineNum ? " " + escapeHtml(lineNum) : "") + durLabel
                 : (isBikeLeg(m) ? "Vélo" + durLabel : "Marche" + durLabel);
@@ -799,7 +802,7 @@
         if (panelElement.getAttribute("data-loaded") === "1") return;
 
         var m = String(leg.mode || "").toUpperCase();
-        var lineTitle = translateMode(m) + " " + (leg.agencyName ? leg.agencyName + " " : "") + (leg.routeShortName || leg.route || "");
+        var lineTitle = translateMode(m) + " " + (leg.agencyName ? leg.agencyName + " " : "") + lineName(leg);
         var headsignHtml = leg.headsign ? '<div style="font-size:.78rem;color:#475569;margin-top:2px;">Direction : <strong>' + escapeHtml(leg.headsign) + '</strong></div>' : "";
         var headerBar = '<div style="padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid #cbd5e1;">' +
           '<strong>' + iconHtml("list") + ' Détail des arrêts — ' + escapeHtml(lineTitle.trim()) + '</strong>' + headsignHtml +
@@ -1383,7 +1386,7 @@
             var lessWalk = walkMs(it) <= leastWalkMs * 0.7 && dur <= bestMs + 30 * 60000;
             if (!faster && !lessWalk) return false;
             // Une seule fois la même suite de lignes : le premier départ suffit
-            var key = it.legs.filter(isTransitLeg).map(function(l) { return (l.routeShortName || l.mode) + ">" + ((l.to && l.to.name) || ""); }).join("|");
+            var key = it.legs.filter(isTransitLeg).map(function(l) { return (lineName(l) || l.mode) + ">" + ((l.to && l.to.name) || ""); }).join("|");
             if (seen[key]) return false;
             return (seen[key] = true);
           }).slice(0, MORE_MAX_TRIPS);
@@ -1669,7 +1672,7 @@ function encodePolyline(latlngs, precision) {
       // Identifie un trajet par ses transports en commun (ligne + heure + arrêts), pour éviter les doublons
       function transitSignature(it) {
         return (it.legs || []).filter(isTransitLeg).map(function(l) {
-          return [l.routeShortName || l.routeId || l.mode, getLegStartMs(l), l.from && l.from.name, l.to && l.to.name].join("|");
+          return [lineName(l) || l.routeId || l.mode, getLegStartMs(l), l.from && l.from.name, l.to && l.to.name].join("|");
         }).join(">");
       }
 
@@ -2101,7 +2104,7 @@ function encodePolyline(latlngs, precision) {
         (it.legs || []).forEach(function(leg) {
           var m = String(leg.mode || "").toUpperCase(), sec = getLegDurationSec(leg);
           if (isTransitLeg(leg)) {
-            var line = leg.routeShortName || leg.route || "";
+            var line = lineName(leg);
             parts.push('<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m, translateMode(m)) + ' ' + escapeHtml(line || translateMode(m)) + '</span>');
           } else if (sec > 60 && (isWalkLeg(m) || isBikeLeg(m))) {
             parts.push('<span>' + (isBikeLeg(m) ? iconHtml("bike", "Vélo") : iconHtml("walk", "Marche")) + " " + formatDuration(sec) + '</span>');
@@ -2395,7 +2398,7 @@ function encodePolyline(latlngs, precision) {
 
               if (isTransitLeg(leg)) {
                 var modeLabel = translateMode(m);
-                var routeName = leg.routeShortName || leg.route || "";
+                var routeName = lineName(leg);
                 var agency = leg.agencyName ? leg.agencyName + " " : "";
                 var fromName = leg.from ? leg.from.name : "";
                 var toName = leg.to ? leg.to.name : "";
