@@ -546,15 +546,25 @@
         return 0;
       }
 
-      function sampleTrackPoints(latlngs, maxSamples) {
-        if (!latlngs || latlngs.length === 0) return [];
-        if (latlngs.length <= maxSamples) return latlngs;
-        var sampled = [];
-        var step = (latlngs.length - 1) / (maxSamples - 1);
-        for (var i = 0; i < maxSamples; i++) {
-          sampled.push(latlngs[Math.round(i * step)]);
+      // Répartit « count » points à intervalle régulier le long du tracé (départ et arrivée compris)
+      function sampleTrackPoints(latlngs, count) {
+        var cum = [0];
+        for (var i = 1; i < latlngs.length; i++) cum.push(cum[i - 1] + distanceM(latlngs[i - 1], latlngs[i]));
+        var total = cum[cum.length - 1], sampled = [], seg = 1;
+        for (var k = 0; k < count; k++) {
+          var d = total * k / (count - 1);
+          while (seg < latlngs.length - 1 && cum[seg] < d) seg++;
+          var a = latlngs[seg - 1], b = latlngs[seg], len = cum[seg] - cum[seg - 1];
+          var t = len > 0 ? Math.min(1, (d - cum[seg - 1]) / len) : 0;
+          sampled.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
         }
         return sampled;
+      }
+
+      // Distance en mètres entre deux points [lat, lon]
+      function distanceM(p, q) {
+        var rad = Math.PI / 180, dy = (q[0] - p[0]) * rad, dx = (q[1] - p[1]) * rad * Math.cos(p[0] * rad);
+        return Math.sqrt(dx * dx + dy * dy) * 6371000;
       }
 
       var elevationCache = {};
@@ -611,37 +621,62 @@
         return null;
       }
 
-      // Altitudes de tous les tronçons demandées ensemble, par lots, au lieu d'une requête par tronçon.
-      // 6 tronçons x 15 points = 90 points : sous la limite de 100 points d'Open-Meteo.
-      var ELEVATION_TRACKS_PER_REQUEST = 6;
-      function trackKey(sampled) { return sampled.map(function(p) { return Number(p[0]).toFixed(5) + "," + Number(p[1]).toFixed(5); }).join(";"); }
-      var knownTracks = {}; // altitudes déjà reçues, par tronçon : jamais redemandées
-      async function loadElevations(tracks) {
-        var byKey = {}, unique = [], batches = [];
-        tracks.forEach(function(t) { var k = trackKey(t); if (!(k in byKey)) { byKey[k] = knownTracks[k] || null; if (!byKey[k]) unique.push(t); } });
-        for (var i = 0; i < unique.length; i += ELEVATION_TRACKS_PER_REQUEST) batches.push(unique.slice(i, i + ELEVATION_TRACKS_PER_REQUEST));
-        await Promise.all(batches.map(async function(batch) {
-          var elevations = await fetchElevationsWithFallback([].concat.apply([], batch));
-          if (!elevations) return;
-          var pos = 0;
-          batch.forEach(function(t) { var k = trackKey(t); byKey[k] = knownTracks[k] = elevations.slice(pos, pos + t.length); pos += t.length; });
-        }));
+      // Points d'altitude : un tous les 200 m, à pied comme à vélo. Open-Meteo décompte chaque point de son quota
+      // (600 par minute et 10 000 par jour et par visiteur) et en accepte 100 par demande : si l'ensemble des tronçons
+      // d'une recherche en demande plus, les points sont espacés davantage pour tenir dans une seule demande.
+      // Exception : un trajet entièrement à vélo a droit à 100 points de plus par tranche de 40 km entamée.
+      var ELEVATION_STEP_M = 200;             // intervalle entre deux points (m)
+      var ELEVATION_MIN_POINTS = 3;           // au moins : départ, milieu, arrivée
+      var ELEVATION_MAX_POINTS = 100;         // par demande (limite d'Open-Meteo)
+      var BIKE_ONLY_SLICE_M = 40000;          // trajet entièrement à vélo : une demande par tranche de cette longueur (m)
+      var SHORT_TRANSFER_M = 500;             // correspondance plus courte : 2 points seulement, départ et arrivée
+      var knownElevations = {}; // altitudes déjà reçues, par tronçon : jamais redemandées
+
+      // Demande les altitudes de tous les tronçons ensemble ; renvoie les altitudes par tronçon (clé « key »)
+      async function loadElevations(tracks, bikeOnly) {
+        var byKey = {}, unique = [], all = [], chunks = [], step = ELEVATION_STEP_M;
+        tracks.forEach(function(t) {
+          if (t.key in byKey) return;
+          byKey[t.key] = knownElevations[t.key] || null;
+          if (!byKey[t.key]) unique.push(t);
+        });
+        var countOf = function(t) { return t.shortTransfer ? 2 : Math.max(ELEVATION_MIN_POINTS, Math.round(t.lengthM / step) + 1); };
+        var totalOf = function() { return unique.reduce(function(n, t) { return n + countOf(t); }, 0); };
+        var fewest = unique.reduce(function(n, t) { return n + (t.shortTransfer ? 2 : ELEVATION_MIN_POINTS); }, 0);
+        // Trop de petits tronçons pour une seule demande (cas très rare) : on en fait une de plus
+        var requests = Math.max(1, Math.ceil(fewest / ELEVATION_MAX_POINTS));
+        if (bikeOnly) requests = Math.max(requests, Math.ceil(unique.reduce(function(n, t) { return n + t.lengthM; }, 0) / BIKE_ONLY_SLICE_M));
+        var maxPoints = requests * ELEVATION_MAX_POINTS;
+        while (totalOf() > maxPoints) step *= 1.02;
+        unique.forEach(function(t) { t.first = all.length; t.count = countOf(t); all = all.concat(sampleTrackPoints(t.pts, t.count)); });
+        for (var i = 0; i < all.length; i += ELEVATION_MAX_POINTS) chunks.push(all.slice(i, i + ELEVATION_MAX_POINTS));
+        var answers = await Promise.all(chunks.map(fetchElevationsWithFallback));
+        var elevations = [].concat.apply([], answers.map(function(a, n) { return a || chunks[n].map(function() { return undefined; }); }));
+        unique.forEach(function(t) {
+          var part = elevations.slice(t.first, t.first + t.count);
+          if (part.indexOf(undefined) === -1) byKey[t.key] = knownElevations[t.key] = part;
+        });
         return byKey;
       }
 
-      // Long trajet en « Vélo seul » : plus de points d'altitude, sinon le dénivelé est nettement sous-estimé (100 points au maximum)
-      var LONG_BIKE_M = 15000, LONG_BIKE_ELEVATION_POINTS = 90;
-
-      // Tronçons à pied ou à vélo à corriger, avec leurs points d'échantillonnage
-      function elevationTrack(leg) {
-        var m = String(leg.mode || "").toUpperCase();
+      // Tronçon à pied ou à vélo dont il faut l'altitude (null sinon)
+      function elevationTrack(legs, idx) {
+        var leg = legs[idx], m = String(leg.mode || "").toUpperCase();
         if ((!isWalkLeg(m) && !isBikeLeg(m)) || getLegDurationSec(leg) < 30) return null;
         var pts = decodeMotisGeometry(leg.legGeometry);
         if (pts.length < 2 && leg.from && leg.to && typeof leg.from.lat === "number" && typeof leg.to.lat === "number") {
           pts = [[leg.from.lat, leg.from.lon], [leg.to.lat, leg.to.lon]];
         }
-        return pts.length < 2 ? null : sampleTrackPoints(pts, leg.elevationPoints || 15);
+        if (pts.length < 2) return null;
+        var lengthM = 0;
+        for (var i = 1; i < pts.length; i++) lengthM += distanceM(pts[i - 1], pts[i]);
+        var shortTransfer = lengthM < SHORT_TRANSFER_M && isTransferLeg(legs, idx);
+        var key = (shortTransfer ? "2;" : "") + pts.map(function(p) { return Number(p[0]).toFixed(5) + "," + Number(p[1]).toFixed(5); }).join(";");
+        return { key: key, pts: pts, lengthM: lengthM, shortTransfer: shortTransfer };
       }
+
+      // Correspondance : tronçon situé entre deux transports en commun
+      function isTransferLeg(legs, idx) { return legs.slice(0, idx).some(isTransitLeg) && legs.slice(idx + 1).some(isTransitLeg); }
 
       // Protection contre un dénivelé compté deux fois. Transitous donne aujourd'hui la durée de marche comme si tout était plat
       // (environ 4,25 km/h). S'il se mettait à compter le relief, sa durée s'en écarterait : on repart alors de la distance.
@@ -664,15 +699,16 @@
       function flatWalkSec(legs, idx, sec) {
         var leg = legs[idx];
         if (!isWalkLeg(String(leg.mode || "").toUpperCase()) || !(leg.distance > WALK_CHECK_MIN_M)) return sec;
-        if (legs.slice(0, idx).some(isTransitLeg) && legs.slice(idx + 1).some(isTransitLeg)) return sec;
+        if (isTransferLeg(legs, idx)) return sec;
         var flat = Math.round((leg.distance + walkGapM(leg)) / WALK_FLAT_MPS);
         return Math.abs(sec - flat) > flat * WALK_FLAT_TOLERANCE ? flat : sec;
       }
 
       async function enrichItinerariesWithElevation(itineraries) {
         var tracks = [];
-        itineraries.forEach(function(it) { (it.legs || []).forEach(function(leg) { var t = elevationTrack(leg); if (t) tracks.push(t); }); });
-        var elevationsByTrack = await loadElevations(tracks);
+        itineraries.forEach(function(it) { (it.legs || []).forEach(function(leg, n) { var t = elevationTrack(it.legs, n); if (t) tracks.push(t); }); });
+        var bikeOnly = itineraries.every(function(it) { return (it.legs || []).every(function(l) { return isBikeLeg(String(l.mode || "").toUpperCase()); }); });
+        var elevationsByTrack = await loadElevations(tracks, bikeOnly);
 
         for (var i = 0; i < itineraries.length; i++) {
           var it = itineraries[i];
@@ -682,10 +718,10 @@
           for (var j = 0; j < legs.length; j++) {
             var leg = legs[j];
             var m = String(leg.mode || "").toUpperCase();
-            var track = elevationTrack(leg);
+            var track = elevationTrack(legs, j);
             if (!track) continue;
             var baseSec = getLegDurationSec(leg);
-            var elevations = elevationsByTrack[trackKey(track)];
+            var elevations = elevationsByTrack[track.key];
             leg.noElevation = !elevations && baseSec >= 300; // signalé à l'écran : durée non corrigée
             if (!elevations) continue;
             var givenSec = baseSec;
@@ -1919,7 +1955,6 @@ function encodePolyline(latlngs, precision) {
             transitLeg: false,
             duration: bRoute.flatSec,
             distance: bRoute.distance,
-            elevationPoints: bRoute.distance > LONG_BIKE_M ? LONG_BIKE_ELEVATION_POINTS : 15,
             legGeometry: { points: encodePolyline(bRoute.latlngs, 5), precision: 5 }
           }]
         };
