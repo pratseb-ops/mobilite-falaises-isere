@@ -1434,6 +1434,10 @@
         } catch (e) { console.warn(e); return []; }
       }
       async function queryTransitousPlan(fromCoords, toCoords, mode, dateStr, timeStr, arriveBy, numItin, excludeCarpool, skipReverse, lookFurther, maxFinalWalkSec) {
+        // Retour depuis une falaise, ou depuis un point choisi sur la carte ou saisi en GPS : l'arrêt peut être loin, comme à l'aller.
+        // Une adresse ou un arrêt garde 1 h. Transitous plafonne lui-même ces durées (2 h au 28/12/2026).
+        var fromFarSite = isReversedFalaise || (arrivalMode === "adresse" && looseFrom);
+        var maxFirstLegSec = fromFarSite ? "10800" : "3600";
         var params = new URLSearchParams({
           fromPlace: fromCoords,
           toPlace: toCoords,
@@ -1449,7 +1453,7 @@
           params.append("preTransitModes", "BIKE,WALK");
           params.append("postTransitModes", "BIKE,WALK");
           params.append("directModes", "BIKE");
-          params.append("maxPreTransitTime", "3600");
+          params.append("maxPreTransitTime", maxFirstLegSec);
           params.append("maxPostTransitTime", "10800");
         } else if (mode === "BICYCLE,WALK") {
           params.append("transitModes", "");
@@ -1462,7 +1466,7 @@
           params.append("preTransitModes", "WALK");
           params.append("postTransitModes", "WALK");
           params.append("directModes", "WALK");
-          params.append("maxPreTransitTime", "3600");
+          params.append("maxPreTransitTime", maxFirstLegSec);
           params.append("maxPostTransitTime", String(maxFinalWalkSec || 10800));
         }
 
