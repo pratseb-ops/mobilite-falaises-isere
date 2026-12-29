@@ -575,7 +575,24 @@
         var cacheKey = lats + ";" + lngs;
         if (elevationCache[cacheKey]) return elevationCache[cacheKey];
 
-        // 1. Source principale : Open-Meteo Elevation
+        // 1. Source principale : IGN Géoplateforme (avec resource=ign_rge_alti_wld obligatoire), au relief plus fin.
+        // Hors de sa zone (Turin, par exemple), l'IGN répond -99999 : on passe alors à Open-Meteo pour toute la demande.
+        try {
+          var lonsPipe = sampled.map(function(p) { return Number(p[1]).toFixed(5); }).join("|");
+          var latsPipe = sampled.map(function(p) { return Number(p[0]).toFixed(5); }).join("|");
+          var ignUrl = "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=" + lonsPipe + "&lat=" + latsPipe + "&resource=ign_rge_alti_wld&zonly=true";
+          var resIgn = await fetchWithTimeout(ignUrl, {}, 5000);
+          if (resIgn.ok) {
+            var dataIgn = await resIgn.json();
+            if (dataIgn && Array.isArray(dataIgn.elevations) && dataIgn.elevations.length === sampled.length &&
+                dataIgn.elevations.every(function(z) { return typeof z === "number" && z > -1000; })) {
+              elevationCache[cacheKey] = dataIgn.elevations;
+              return dataIgn.elevations;
+            }
+          }
+        } catch (e2) { console.warn('Altitude IGN indisponible :', e2); }
+
+        // 2. Secours : Open-Meteo (relief plus lissé, mais disponible dans le monde entier)
         try {
           var res = await fetchWithTimeout(API_ELEVATION_URL + "?latitude=" + lats + "&longitude=" + lngs, {}, 5000);
           if (res.ok) {
@@ -586,21 +603,6 @@
             }
           }
         } catch (e) { console.warn(e); }
-
-        // 2. Secours IGN France Géoplateforme (avec resource=ign_rge_alti_wld obligatoire)
-        try {
-          var lonsPipe = sampled.map(function(p) { return Number(p[1]).toFixed(5); }).join("|");
-          var latsPipe = sampled.map(function(p) { return Number(p[0]).toFixed(5); }).join("|");
-          var ignUrl = "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=" + lonsPipe + "&lat=" + latsPipe + "&resource=ign_rge_alti_wld&zonly=true";
-          var resIgn = await fetchWithTimeout(ignUrl, {}, 5000);
-          if (resIgn.ok) {
-            var dataIgn = await resIgn.json();
-            if (dataIgn && Array.isArray(dataIgn.elevations) && dataIgn.elevations.length === sampled.length) {
-              elevationCache[cacheKey] = dataIgn.elevations;
-              return dataIgn.elevations;
-            }
-          }
-        } catch (e2) { console.warn('Altitude IGN indisponible :', e2); }
 
         // 3. Dernier secours : altitudes du serveur Valhalla (FOSSGIS)
         try {
@@ -621,7 +623,7 @@
         return null;
       }
 
-      // Points d'altitude : un tous les 200 m, à pied comme à vélo. Open-Meteo décompte chaque point de son quota
+      // Points d'altitude : un tous les 200 m, à pied comme à vélo. Open-Meteo, le secours de l'IGN, décompte chaque point de son quota
       // (600 par minute et 10 000 par jour et par visiteur) et en accepte 100 par demande : si l'ensemble des tronçons
       // d'une recherche en demande plus, les points sont espacés davantage pour tenir dans une seule demande.
       // Exception : un trajet entièrement à vélo a droit à 100 points de plus par tranche de 40 km entamée.
