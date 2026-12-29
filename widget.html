@@ -509,6 +509,15 @@
         return pts;
       }
 
+      // Tracé d'un tronçon, toujours du départ vers l'arrivée. En « Arriver avant », Transitous renvoie à l'envers celui d'un trajet
+      // direct (constaté le 29/12/2026). On ne le retourne que si ses deux bouts collent mieux ainsi : rien ne change s'il arrive dans le bon sens.
+      function legTrackPoints(leg) {
+        var pts = decodeMotisGeometry(leg.legGeometry), a = leg.from, b = leg.to;
+        if (pts.length < 2 || !a || !b || [a.lat, a.lon, b.lat, b.lon].some(function(v) { return typeof v !== "number"; })) return pts;
+        var from = [a.lat, a.lon], to = [b.lat, b.lon], first = pts[0], last = pts[pts.length - 1];
+        return distanceM(from, last) + distanceM(to, first) < distanceM(from, first) + distanceM(to, last) ? pts.reverse() : pts;
+      }
+
       // Nom de ligne à afficher : « displayName » depuis la v4 de l'API (« routeShortName » y est vide ou technique pour les trains)
       function lineName(leg) { return leg.displayName || leg.routeShortName || leg.route || ""; }
 
@@ -665,7 +674,7 @@
       function elevationTrack(legs, idx) {
         var leg = legs[idx], m = String(leg.mode || "").toUpperCase();
         if ((!isWalkLeg(m) && !isBikeLeg(m)) || getLegDurationSec(leg) < 30) return null;
-        var pts = decodeMotisGeometry(leg.legGeometry);
+        var pts = legTrackPoints(leg);
         if (pts.length < 2 && leg.from && leg.to && typeof leg.from.lat === "number" && typeof leg.to.lat === "number") {
           pts = [[leg.from.lat, leg.from.lon], [leg.to.lat, leg.to.lon]];
         }
@@ -689,7 +698,7 @@
       // Mètres entre les deux bouts du chemin tracé et les lieux réels (arrêt, falaise). Transitous les compte
       // dans la durée, mais pas dans la distance (environ 540 m pour Les Sables).
       function walkGapM(leg) {
-        var pts = decodeMotisGeometry(leg.legGeometry);
+        var pts = legTrackPoints(leg);
         if (!pts.length) return 0;
         function gap(p, place) {
           if (!place || typeof place.lat !== "number" || typeof place.lon !== "number") return 0;
@@ -760,6 +769,8 @@
 
           var origTotal = it.duration || Math.round((parseMotisTimeMs(it.endTime) - parseMotisTimeMs(it.startTime)) / 1000);
           it.adjustedTotalDuration = Math.max(60, origTotal + extraTotalSec);
+          // Trajet direct : total = somme des tronçons (Transitous arrondit l'un et pas l'autre, d'où parfois une minute d'écart)
+          if (legs.length && !legs.some(isTransitLeg)) it.adjustedTotalDuration = Math.max(60, legs.reduce(function(t, l) { return t + getLegDurationSec(l); }, 0));
         }
       }
 
@@ -789,7 +800,7 @@
               addStop(leg.from, "Montée" + (tS ? " " + formatTimestampTime(tS) : "") + " - " + lname);
               addStop(leg.to, "Descente" + (tE ? " " + formatTimestampTime(tE) : "") + " - " + lname);
             }
-            var latlngs = decodeMotisGeometry(leg.legGeometry);
+            var latlngs = legTrackPoints(leg);
             if (latlngs.length > 0) {
               var m = String(leg.mode || "").toUpperCase();
               var style = { color: "#005587", weight: 5, opacity: 0.9 };
