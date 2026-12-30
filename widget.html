@@ -533,6 +533,27 @@
         return [type, agency, line].filter(Boolean).join(" ");
       }
 
+      // Lignes sur réservation. Les transporteurs l'indiquent passage par passage dans leurs fichiers d'horaires (GTFS), mais Transitous
+      // ne transmet pas cette information : on avertit donc par ligne, sans savoir si le passage proposé est concerné.
+      // Relevé du 30/12/2026 (data.mobilites-m.fr/api/gtfs/SEM et /C38), à refaire quand les lignes changent. T77 : pas marquée dans le fichier, ajoutée à la main ; réservation obligatoire en 2025 et 2026, pas encore connue pour 2027.
+      var RESA_MRESO_PARTIE = /^(4[124-9]|5[014569]|6[015-8]|70|73)$/, RESA_MRESO_TOUT = /^(63|64|71)$/;
+      var RESA_REGION_VEILLE = /^(T70|MUR18)$/, RESA_REGION_T77 = /^T77$/;
+      // Renvoie null, ou { court: mention du résumé, long: phrase du trajet ouvert (HTML) }
+      function bookingNote(leg) {
+        var line = String(leg.routeShortName || lineName(leg)).trim().toUpperCase(), agency = leg.agencyName || "";
+        var link = function(url, text) { return '<a href="' + url + '" target="_blank" rel="noopener" style="color:#005587;">' + text + '</a>'; };
+        var tel = function(num) { return '<a href="tel:' + num.replace(/ /g, "") + '" style="color:#005587;white-space:nowrap;">' + num + '</a>'; };
+        if (leg.agencyId === "SEM" || /Métropole Grenobloise/i.test(agency)) {
+          var how = 'au moins 2 h avant le départ, au ' + tel("04 38 70 38 70") + ' ou sur le ' + link("https://www.reso-m.fr/80-lignes-flexo-sur-reservation.htm", "site M Réso");
+          if (RESA_MRESO_TOUT.test(line)) return { court: "Ligne " + line + " sur réservation", long: "Ligne sur réservation : réservez " + how + "." };
+          if (RESA_MRESO_PARTIE.test(line)) return { court: "Ligne " + line + " en partie sur réservation", long: "Ligne en partie sur réservation : vérifiez si ce passage est à réserver, " + how + "." };
+        } else if (/cars Région Isère/i.test(agency)) {
+          if (RESA_REGION_VEILLE.test(line)) return { court: "Ligne " + line + " sur réservation", long: "Ligne sur réservation : réservez au plus tard la veille à 19 h (un jour ouvré), au " + tel("04 80 00 70 00") + " ou sur le " + link("https://carsisere.auvergnerhonealpes.fr/fr/transport-a-la-demande/1011", "site cars Région") + "." };
+          if (RESA_REGION_T77.test(line)) return { court: "Ligne T77 : réservation à vérifier", long: "Réservation obligatoire les années passées : vérifiez avant de partir si c’est toujours le cas, au " + tel("04 80 00 70 00") + " ou sur le " + link("https://carsisere.auvergnerhonealpes.fr/", "site cars Région") + "." };
+        }
+        return null;
+      }
+
       function isWalkLeg(mode) { return mode === "WALK" || mode === "FOOT"; }
       function isBikeLeg(mode) { return mode === "BICYCLE" || mode === "BIKE" || mode === "RENTAL"; }
       function isTransitLeg(leg) {
@@ -915,6 +936,11 @@
         return txt.value;
       }
 
+      // Falaise présente dans plusieurs topos : la liste les sépare par un retour à la ligne HTML (<br />), remplacé par « / »
+      function cleanTopo(topo) {
+        return decodeHtml(topo).split(/(?:\s|<br\s*\/?>)*(?:<br\s*\/?>|\n)(?:\s|<br\s*\/?>)*/i).filter(Boolean).join(" / ");
+      }
+
       function toggleLineTimetable(btnElement, panelElement, leg) {
         if (panelElement.style.display === "block") {
           panelElement.style.display = "none";
@@ -1012,7 +1038,7 @@
             }
 
             var displayLabel = cleanName + (cleanCity ? " (" + cleanCity + ")" : "") + (site.is_forbidden ? " [SITE INTERDIT]" : "");
-            sitesMap[site.id] = { coords: lat + "," + lng, lat: lat, lng: lng, name: cleanName, city: cleanCity, zip: site.zip ? String(site.zip).padStart(5, "0") : "", is_forbidden: site.is_forbidden, is_alert: site.is_alert, alert_name: decodeHtml(site.alert_name), alert_notes: site.alert_notes, url: site.url, topo: site.topo };
+            sitesMap[site.id] = { coords: lat + "," + lng, lat: lat, lng: lng, name: cleanName, city: cleanCity, zip: site.zip ? String(site.zip).padStart(5, "0") : "", is_forbidden: site.is_forbidden, is_alert: site.is_alert, alert_name: decodeHtml(site.alert_name), alert_notes: site.alert_notes, url: site.url, topo: cleanTopo(site.topo) };
             sneItems.push({ id: site.id, label: displayLabel, name: cleanName, order: customOrder });
           });
 
@@ -2245,11 +2271,12 @@ function encodePolyline(latlngs, precision) {
 
       // Résumé d'un trajet : horaires, durée, enchaînement des transports, correspondances
       function compactSummaryHtml(it, num, day, dep, arr, dur, fastestBadge) {
-        var parts = [], transitCount = transitLegsOf(it).length;
+        var parts = [], bookings = [], transitCount = transitLegsOf(it).length;
         (it.legs || []).forEach(function(leg) {
           var m = String(leg.mode || "").toUpperCase(), sec = getLegDurationSec(leg);
           if (isTransitLeg(leg)) {
-            var line = lineName(leg);
+            var line = lineName(leg), booking = bookingNote(leg);
+            if (booking && bookings.indexOf(booking.court) === -1) bookings.push(booking.court);
             parts.push('<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m, translateMode(m)) + ' ' + escapeHtml(line || translateMode(m)) + '</span>');
           } else if (sec > 60 && (isWalkLeg(m) || isBikeLeg(m))) {
             parts.push('<span>' + (isBikeLeg(m) ? iconHtml("bike", "Vélo") : iconHtml("walk", "Marche")) + " " + formatDuration(sec) + (leg.ferry ? " (avec ferry)" : "") + '</span>');
@@ -2261,7 +2288,8 @@ function encodePolyline(latlngs, precision) {
           '<span class="nw-sum-dur">' + dur + '</span></div>' +
           '<div class="nw-sum-legs">' + parts.join('<span class="nw-sum-sep" aria-hidden="true">›</span>') + '</div>' +
           (changes ? '<div class="nw-sum-meta">' + changes + '</div>' : '') +
-          (it.tightTransfer ? '<div class="nw-tight">⚠️ Correspondance serrée</div>' : '');
+          (it.tightTransfer ? '<div class="nw-tight">⚠️ Correspondance serrée</div>' : '') +
+          bookings.map(function(b) { return '<div class="nw-tight">⚠️ ' + escapeHtml(b) + '</div>'; }).join('');
       }
 
       // Adresses tapées sans choisir de suggestion. Renvoie les adresses retenues, ou null si l'une est introuvable (message affiché).
@@ -2554,7 +2582,10 @@ function encodePolyline(latlngs, precision) {
                   '<span class="nw-step-dur">' + stepDur + timeSpan + '</span> De <strong>' + escapeHtml(fromName) + '</strong> à <strong>' + escapeHtml(toName) + '</strong> ';
 
                 if (leg.tightNote) stepsDiv.insertAdjacentHTML("beforeend", '<div class="nw-step-row nw-tight">⚠️ ' + leg.tightNote + ' Vous risquez de manquer ce départ.</div>');
-                if (/^(ODM|FLEX)$/.test(normMode(m))) {
+                var booking = bookingNote(leg);
+                if (booking) {
+                  row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ ' + booking.long + '</em> ');
+                } else if (/^(ODM|FLEX)$/.test(normMode(m))) {
                   row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ Réservation probablement nécessaire auprès du transporteur</em> ');
                 }
                 // Ligne déclarée scolaire par le transporteur (types GTFS 712 et 713). M Réso ne transmet pas cette information.
