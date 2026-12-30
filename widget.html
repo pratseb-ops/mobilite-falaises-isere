@@ -126,6 +126,7 @@
     @media (max-width:374px){.nw-card.compact .nw-card-header{font-size:.94rem}}
     .nw-card.compact .nw-card-header:focus-visible{outline:2px solid #005587;outline-offset:4px;border-radius:4px}
     .nw-step-row{margin-bottom:5px}
+    .nw-tight{margin-top:5px;font-size:.85rem;font-weight:600;color:#b45309}
     .nw-step-dur{display:inline-block;background:#e2e8f0;color:#1e293b;font-weight:600;font-size:.8rem;padding:1px 7px;border-radius:4px;margin-right:6px}
     .nw-badge{display:inline-block;padding:2px 0;font-size:.8rem;font-weight:700;color:#005587;margin-right:6px}
     .nw-badge-bike{color:#2e7d32}
@@ -521,6 +522,17 @@
       // Nom de ligne à afficher : « displayName » depuis la v4 de l'API (« routeShortName » y est vide ou technique pour les trains)
       function lineName(leg) { return leg.displayName || leg.routeShortName || leg.route || ""; }
 
+      // Libellé d'un transport : type, transporteur (si demandé), ligne. Pour un TER, Transitous répète « TER » dans le numéro
+      // et parfois dans le nom du transporteur : on écrit « Train TER 885605 (ZOU !) » au lieu de « Train TER ZOU ! TER TER 885605 ».
+      function transportLabel(leg, withAgency) {
+        var type = translateMode(String(leg.mode || "").toUpperCase()), line = lineName(leg), agency = withAgency ? (leg.agencyName || "") : "";
+        if (type === "Train TER" && /^TER\s+\S/.test(line)) {
+          agency = agency.replace(/\s+TER$/, "").replace(/^SNCF VOYAGEURS$/, "SNCF Voyageurs");
+          return "Train " + line + (agency && agency !== "TER" ? " (" + agency + ")" : "");
+        }
+        return [type, agency, line].filter(Boolean).join(" ");
+      }
+
       function isWalkLeg(mode) { return mode === "WALK" || mode === "FOOT"; }
       function isBikeLeg(mode) { return mode === "BICYCLE" || mode === "BIKE" || mode === "RENTAL"; }
       function isTransitLeg(leg) {
@@ -860,8 +872,7 @@
         if (itinerary && itinerary.legs) {
           itinerary.legs.forEach(function(leg) {
             if (isTransitLeg(leg)) {
-              var lm = String(leg.mode || "").toUpperCase();
-              var lname = (translateMode(lm) + " " + lineName(leg)).trim();
+              var lname = transportLabel(leg);
               var tS = getLegStartMs(leg), tE = getLegEndMs(leg);
               addStop(leg.from, "Montée" + (tS ? " " + formatTimestampTime(tS) : "") + " - " + lname);
               addStop(leg.to, "Descente" + (tE ? " " + formatTimestampTime(tE) : "") + " - " + lname);
@@ -877,9 +888,8 @@
               var sec = getLegDurationSec(leg);
               var denivTxt = denivLabel(leg);
               var durLabel = sec > 0 ? " (" + formatDuration(sec) + denivTxt + ")" : "";
-              var lineNum = lineName(leg);
               var label = isTransitLeg(leg)
-                ? translateMode(m) + (lineNum ? " " + escapeHtml(lineNum) : "") + durLabel
+                ? escapeHtml(transportLabel(leg)) + durLabel
                 : (isBikeLeg(m) ? "Vélo" + durLabel + ferryNote(leg.ferry, leg.crossingSec) : "Marche" + durLabel);
               poly.bindPopup(label);
               latlngs.forEach(function(pt) { bounds.push(pt); });
@@ -917,7 +927,7 @@
         if (panelElement.getAttribute("data-loaded") === "1") return;
 
         var m = String(leg.mode || "").toUpperCase();
-        var lineTitle = translateMode(m) + " " + (leg.agencyName ? leg.agencyName + " " : "") + lineName(leg);
+        var lineTitle = transportLabel(leg, true);
         var headsignHtml = leg.headsign ? '<div style="font-size:.78rem;color:#475569;margin-top:2px;">Direction : <strong>' + escapeHtml(leg.headsign) + '</strong></div>' : "";
         var headerBar = '<div style="padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid #cbd5e1;">' +
           '<strong>' + iconHtml("list") + ' Détail des arrêts — ' + escapeHtml(lineTitle.trim()) + '</strong>' + headsignHtml +
@@ -1948,6 +1958,7 @@ function encodePolyline(latlngs, precision) {
           return !list.some(function(b) {
             var tb = transitLegsOf(b).length;
             if (b === a || !tb || S(b) < S(a) || E(b) > E(a)) return false;
+            if (b.tightTransfer && !a.tightTransfer) return false; // un trajet à correspondance serrée ne remplace pas un trajet sûr
             var gain = (E(a) - S(a)) - (E(b) - S(b));
             return gain >= 600000 || (gain > 0 && tb <= ta);
           });
@@ -1971,6 +1982,26 @@ function encodePolyline(latlngs, precision) {
         it.startTime = boardMs - waitMs - sum(legs.slice(0, first));
         it.endTime = alightMs + sum(legs.slice(last + 1));
         it.adjustedTotalDuration = Math.round((it.endTime - it.startTime) / 1000);
+      }
+
+      // Correspondance serrée : marche (ou vélo) entre deux transports plus longue, dénivelé compris, que le temps disponible.
+      // Transitous prévoit ce temps comme si tout était plat. Comparaison en minutes arrondies, comme à l'écran.
+      function markTightTransfers(it) {
+        var legs = it.legs || [], prev = -1;
+        it.tightTransfer = false;
+        legs.forEach(function(leg, i) {
+          if (!isTransitLeg(leg)) return;
+          if (prev >= 0 && i > prev + 1) {
+            var between = legs.slice(prev + 1, i), arrMs = getLegEndMs(legs[prev]), depMs = getLegStartMs(leg);
+            var needSec = between.reduce(function(t, l) { return t + getLegDurationSec(l); }, 0), haveSec = (depMs - arrMs) / 1000;
+            if (arrMs && depMs && Math.round(needSec / 60) > Math.round(haveSec / 60)) {
+              it.tightTransfer = true;
+              leg.tightNote = 'Correspondance serrée : environ ' + formatDuration(needSec) + ' de trajet à pied ou à vélo pour ' + formatDuration(haveSec) + ' disponibles.';
+              if (between.every(function(l) { return isWalkLeg(String(l.mode || "").toUpperCase()); })) leg.tightNote = leg.tightNote.replace('de trajet à pied ou à vélo', 'de marche');
+            }
+          }
+          prev = i;
+        });
       }
 
       async function rerouteTransitBikeLegsOnRoad(itineraries) {
@@ -2229,7 +2260,8 @@ function encodePolyline(latlngs, precision) {
           '<div class="nw-sum-top"><span class="nw-sum-times">' + day + dep + ' ➔ ' + arr + '</span>' +
           '<span class="nw-sum-dur">' + dur + '</span></div>' +
           '<div class="nw-sum-legs">' + parts.join('<span class="nw-sum-sep" aria-hidden="true">›</span>') + '</div>' +
-          (changes ? '<div class="nw-sum-meta">' + changes + '</div>' : '');
+          (changes ? '<div class="nw-sum-meta">' + changes + '</div>' : '') +
+          (it.tightTransfer ? '<div class="nw-tight">⚠️ Correspondance serrée</div>' : '');
       }
 
       // Adresses tapées sans choisir de suggestion. Renvoie les adresses retenues, ou null si l'une est introuvable (message affiché).
@@ -2404,6 +2436,7 @@ function encodePolyline(latlngs, precision) {
           await enrichItinerariesWithElevation(itineraries);
           if (isStale()) return;
           itineraries.forEach(retimeItinerary);
+          itineraries.forEach(markTightTransfers);
           var lateBanner = "";
           if (arriveByBool && wantedIso) {
             // Trajet sans transport : on avance le départ pour arriver à l'heure malgré le dénivelé
@@ -2511,18 +2544,16 @@ function encodePolyline(latlngs, precision) {
               row.className = "nw-step-row";
 
               if (isTransitLeg(leg)) {
-                var modeLabel = translateMode(m);
-                var routeName = lineName(leg);
-                var agency = leg.agencyName ? leg.agencyName + " " : "";
                 var fromName = leg.from ? leg.from.name : "";
                 var toName = leg.to ? leg.to.name : "";
                 var legDep = legStartMs ? formatTimestampTime(legStartMs) : "";
                 var legArr = legEndMs ? formatTimestampTime(legEndMs) : "";
                 var timeSpan = (legDep && legArr) ? " • " + legDep + " ➔ " + legArr : "";
 
-                row.innerHTML = '<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m) + ' ' + escapeHtml((modeLabel + " " + agency + routeName).trim()) + '</span>' +
+                row.innerHTML = '<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m) + ' ' + escapeHtml(transportLabel(leg, true)) + '</span>' +
                   '<span class="nw-step-dur">' + stepDur + timeSpan + '</span> De <strong>' + escapeHtml(fromName) + '</strong> à <strong>' + escapeHtml(toName) + '</strong> ';
 
+                if (leg.tightNote) stepsDiv.insertAdjacentHTML("beforeend", '<div class="nw-step-row nw-tight">⚠️ ' + leg.tightNote + ' Vous risquez de manquer ce départ.</div>');
                 if (/^(ODM|FLEX)$/.test(normMode(m))) {
                   row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ Réservation probablement nécessaire auprès du transporteur</em> ');
                 }
