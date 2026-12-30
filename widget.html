@@ -556,9 +556,9 @@
       }
 
       // Répartit « count » points à intervalle régulier le long du tracé (départ et arrivée compris)
-      function sampleTrackPoints(latlngs, count) {
+      function sampleTrackPoints(latlngs, count, ferry) {
         var cum = [0];
-        for (var i = 1; i < latlngs.length; i++) cum.push(cum[i - 1] + distanceM(latlngs[i - 1], latlngs[i]));
+        for (var i = 1; i < latlngs.length; i++) cum.push(cum[i - 1] + (onFerry(ferry, i) ? 0 : distanceM(latlngs[i - 1], latlngs[i])));
         var total = cum[cum.length - 1], sampled = [], seg = 1;
         for (var k = 0; k < count; k++) {
           var d = total * k / (count - 1);
@@ -574,6 +574,71 @@
       function distanceM(p, q) {
         var rad = Math.PI / 180, dy = (q[0] - p[0]) * rad, dx = (q[1] - p[1]) * rad * Math.cos(p[0] * rad);
         return Math.sqrt(dx * dx + dy * dy) * 6371000;
+      }
+
+      // Ferry emprunté par un tracé vélo (null s'il n'y en a pas) : { names, distance (m), sec, ranges: [[premier point, dernier point], ...] }.
+      // La mer n'est comptée ni dans les kilomètres à vélo, ni dans le dénivelé.
+      function ferryInfo(parts) {
+        if (!parts.length) return null;
+        var names = [];
+        parts.forEach(function(p) {
+          // Valhalla ajoute le pays : « Granville (F) - Jersey (GBJ) »
+          var name = String(p.name || "").replace(/\s*\([A-Z]{1,3}\)/g, "").trim();
+          if (name && names.indexOf(name) === -1) names.push(name);
+        });
+        return {
+          names: names,
+          distance: Math.round(parts.reduce(function(t, p) { return t + p.distance; }, 0)),
+          sec: Math.round(parts.reduce(function(t, p) { return t + (p.sec > 0 ? p.sec : p.distance / 5); }, 0)),
+          ranges: parts.map(function(p) { return p.range; })
+        };
+      }
+      // Vrai si le segment qui finit au point « i » du tracé est en mer
+      function onFerry(ferry, i) { return !!ferry && ferry.ranges.some(function(r) { return i > r[0] && i <= r[1]; }); }
+      // Mention à afficher après les kilomètres à vélo ; « counted » : la traversée est comptée dans la durée (transports en commun + vélo)
+      function ferryNote(ferry, counted) {
+        if (!ferry) return "";
+        return ' <em style="color:#b45309;display:inline-block;">+ ferry' + (ferry.names.length ? " " + escapeHtml(ferry.names.join(", ")) : "") + ' (' + (ferry.distance / 1000).toFixed(1) + ' km) : horaires et billet à vérifier' +
+          (counted ? ' (traversée comptée : environ ' + formatDuration(ferry.sec) + ', sans l\'attente)' : '') + '</em>';
+      }
+      // Numéro du point du tracé le plus proche de « p », cherché à partir du point « start »
+      function nearestIndex(latlngs, p, start) {
+        var best = start, bestM = Infinity;
+        for (var i = start; i < latlngs.length; i++) { var d = distanceM(p, latlngs[i]); if (d < bestM) { bestM = d; best = i; } }
+        return best;
+      }
+      // Parties en ferry, telles que chaque moteur les signale
+      function valhallaFerry(leg) {
+        return ferryInfo((leg.maneuvers || []).filter(function(m) { return m.type === 28; }).map(function(m) {
+          var said = /^Take the (.+?)(?: Ferry)?\.?$/i.exec(m.instruction || "");
+          return { name: (m.street_names || [])[0] || (said ? said[1] : ""), distance: (m.length || 0) * 1000, sec: m.time, range: [m.begin_shape_index, m.end_shape_index] };
+        }));
+      }
+      function brouterFerry(messages, latlngs) {
+        var head = (messages || [])[0] || [], col = function(n) { return head.indexOf(n); }, parts = [], prev = 0;
+        if (col("WayTags") < 0 || col("Distance") < 0) return null;
+        messages.slice(1).forEach(function(row) { // chaque ligne décrit la portion qui finit à ces coordonnées
+          var end = nearestIndex(latlngs, [row[col("Latitude")] / 1e6, row[col("Longitude")] / 1e6], prev);
+          if (/(^| )route=ferry( |$)/.test(row[col("WayTags")])) parts.push({ name: "", distance: Number(row[col("Distance")]) || 0, range: [prev, end] });
+          prev = end;
+        });
+        return ferryInfo(parts);
+      }
+      // OSRM avec étapes : le tracé est reconstitué à partir d'elles. Le mode (« pushing bike ») n'indique pas le ferry, seule la classe le fait.
+      function osrmStepsTrack(route) {
+        var latlngs = [], parts = [];
+        (route.legs || []).forEach(function(leg) {
+          (leg.steps || []).forEach(function(step) {
+            var pts = decodePolyline(step.geometry || "", 5), last = latlngs[latlngs.length - 1];
+            if (last && pts.length && last[0] === pts[0][0] && last[1] === pts[0][1]) pts.shift();
+            var first = Math.max(0, latlngs.length - 1);
+            latlngs = latlngs.concat(pts);
+            if ((step.intersections || []).some(function(x) { return (x.classes || []).indexOf("ferry") !== -1; })) {
+              parts.push({ name: step.name, distance: step.distance || 0, sec: step.duration, range: [first, latlngs.length - 1] });
+            }
+          });
+        });
+        return { latlngs: latlngs, ferry: ferryInfo(parts) };
       }
 
       var elevationCache = {};
@@ -659,7 +724,7 @@
         if (bikeOnly) requests = Math.max(requests, Math.ceil(unique.reduce(function(n, t) { return n + t.lengthM; }, 0) / BIKE_ONLY_SLICE_M));
         var maxPoints = requests * ELEVATION_MAX_POINTS;
         while (totalOf() > maxPoints) step *= 1.02;
-        unique.forEach(function(t) { t.first = all.length; t.count = countOf(t); all = all.concat(sampleTrackPoints(t.pts, t.count)); });
+        unique.forEach(function(t) { t.first = all.length; t.count = countOf(t); all = all.concat(sampleTrackPoints(t.pts, t.count, t.ferry)); });
         for (var i = 0; i < all.length; i += ELEVATION_MAX_POINTS) chunks.push(all.slice(i, i + ELEVATION_MAX_POINTS));
         var answers = await Promise.all(chunks.map(fetchElevationsWithFallback));
         var elevations = [].concat.apply([], answers.map(function(a, n) { return a || chunks[n].map(function() { return undefined; }); }));
@@ -680,10 +745,10 @@
         }
         if (pts.length < 2) return null;
         var lengthM = 0;
-        for (var i = 1; i < pts.length; i++) lengthM += distanceM(pts[i - 1], pts[i]);
+        for (var i = 1; i < pts.length; i++) if (!onFerry(leg.ferry, i)) lengthM += distanceM(pts[i - 1], pts[i]);
         var shortTransfer = lengthM < SHORT_TRANSFER_M && isTransferLeg(legs, idx);
         var key = (shortTransfer ? "2;" : "") + pts.map(function(p) { return Number(p[0]).toFixed(5) + "," + Number(p[1]).toFixed(5); }).join(";");
-        return { key: key, pts: pts, lengthM: lengthM, shortTransfer: shortTransfer };
+        return { key: key, pts: pts, lengthM: lengthM, shortTransfer: shortTransfer, ferry: leg.ferry };
       }
 
       // Correspondance : tronçon situé entre deux transports en commun
@@ -736,7 +801,8 @@
             leg.noElevation = !elevations && baseSec >= 300; // signalé à l'écran : durée non corrigée
             if (!elevations) continue;
             var givenSec = baseSec;
-            baseSec = flatWalkSec(legs, j, givenSec);
+            var crossingSec = leg.crossingSec || 0; // traversée en ferry : le relief n'y change rien
+            baseSec = flatWalkSec(legs, j, givenSec) - crossingSec;
 
             var dPlus = 0, dMinus = 0, refEle = null;
             for (var k = 0; k < elevations.length; k++) {
@@ -761,7 +827,7 @@
             var secPerMeter = isBikeLeg(m) ? 4.2 : 6.0;
             var climbPenaltySec = Math.round(dPlus * secPerMeter);
             var descentBonusSec = Math.min(Math.round(baseSec * 0.2), Math.round(dMinus * 1.5));
-            var newSec = Math.max(Math.round(baseSec * 0.75), baseSec + climbPenaltySec - descentBonusSec);
+            var newSec = Math.max(Math.round(baseSec * 0.75), baseSec + climbPenaltySec - descentBonusSec) + crossingSec;
 
             extraTotalSec += (newSec - givenSec);
             leg.adjustedDuration = newSec;
@@ -814,7 +880,7 @@
               var lineNum = lineName(leg);
               var label = isTransitLeg(leg)
                 ? translateMode(m) + (lineNum ? " " + escapeHtml(lineNum) : "") + durLabel
-                : (isBikeLeg(m) ? "Vélo" + durLabel : "Marche" + durLabel);
+                : (isBikeLeg(m) ? "Vélo" + durLabel + ferryNote(leg.ferry, leg.crossingSec) : "Marche" + durLabel);
               poly.bindPopup(label);
               latlngs.forEach(function(pt) { bounds.push(pt); });
             }
@@ -1584,6 +1650,15 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 // plutôt que finir sur un sentier ; serrée pour un arrêt, une gare, une adresse ou l'autre extrémité du trajet.
 var SNAP_CLIFF_M = 450, SNAP_STOP_M = 50;
 
+// OSRM : distance à vol d'oiseau (m) au-delà de laquelle un ferry est recherché
+var OSRM_STEPS_MIN_M = 50000;
+
+// Trajet vélo rendu par un moteur : distance et durée à plat (5 m/s, soit 18 km/h) sans la traversée en ferry, s'il y en a une
+function bikeRoute(latlngs, totalM, ferry, server) {
+  var bikeM = ferry ? Math.max(0, totalM - ferry.distance) : totalM;
+  return { latlngs: latlngs, distance: bikeM, flatSec: Math.round(bikeM / 5), ferry: ferry, sourceServer: server };
+}
+
 // fromIsStop / toIsStop : true si cette extrémité est un arrêt de transport en commun
 async function fetchBrouterRoadBike(fromLat, fromLon, toLat, toLon, fromIsStop, toIsStop) {
   var fromWide = isReversedFalaise || looseFrom;
@@ -1620,12 +1695,7 @@ async function fetchBrouterRoadBike(fromLat, fromLon, toLat, toLon, fromIsStop, 
         var ptsVal = decodePolyline(legVal.shape, 6); // Valhalla utilise une précision de 6
         var distVal = Math.round((dataVal.trip.summary.length || 0) * 1000);
         if (ptsVal.length >= 2 && distVal > 0) {
-          return {
-            latlngs: ptsVal,
-            distance: distVal,
-            flatSec: Math.round(distVal / 5),
-            sourceServer: "Valhalla OSM"
-          };
+          return bikeRoute(ptsVal, distVal, valhallaFerry(legVal), "Valhalla OSM");
         }
       }
     }
@@ -1646,37 +1716,30 @@ async function fetchBrouterRoadBike(fromLat, fromLon, toLat, toLon, fromIsStop, 
       var feat = data.features[0];
       var distMeters = Number((feat.properties || {})["track-length"]) || 0;
       var latlngs = (feat.geometry.coordinates || []).map(function(c) { return [c[1], c[0]]; });
-      return {
-        latlngs: latlngs,
-        distance: distMeters,
-        flatSec: Math.round(distMeters / 5),
-        sourceServer: srv.name
-      };
+      return bikeRoute(latlngs, distMeters, brouterFerry((feat.properties || {}).messages, latlngs), srv.name);
     } catch (err) {
       lastError = err;
     }
   }
 
-  // 3. Secours ultime : OSRM Vélo FOSSGIS (routing.openstreetmap.de)
+  // 3. Secours ultime : OSRM Vélo FOSSGIS (routing.openstreetmap.de). Il ne signale un ferry que si l'on demande les étapes :
+  // elles alourdissent la réponse, on ne les demande donc que pour les longs trajets.
   try {
+    var withSteps = distanceM([Number(fromLat), Number(fromLon)], [Number(toLat), Number(toLon)]) > OSRM_STEPS_MIN_M;
     var osrmUrl = "https://routing.openstreetmap.de/routed-bike/route/v1/driving/" +
       Number(fromLon).toFixed(6) + "," + Number(fromLat).toFixed(6) + ";" +
       Number(toLon).toFixed(6) + "," + Number(toLat).toFixed(6) +
-      "?overview=full&geometries=geojson";
+      (withSteps ? "?overview=false&steps=true&geometries=polyline" : "?overview=full&geometries=geojson");
     var resOsrm = await fetchWithTimeout(osrmUrl, {}, 6000);
     if (resOsrm.ok) {
       var dataOsrm = await resOsrm.json();
-      if (dataOsrm && dataOsrm.routes && dataOsrm.routes[0] && dataOsrm.routes[0].geometry) {
+      if (dataOsrm && dataOsrm.routes && dataOsrm.routes[0] && (withSteps || dataOsrm.routes[0].geometry)) {
         var routeOsrm = dataOsrm.routes[0];
-        var latlngsOsrm = (routeOsrm.geometry.coordinates || []).map(function(c) { return [c[1], c[0]]; });
+        var trackOsrm = withSteps ? osrmStepsTrack(routeOsrm) : { latlngs: (routeOsrm.geometry.coordinates || []).map(function(c) { return [c[1], c[0]]; }), ferry: null };
+        var latlngsOsrm = trackOsrm.latlngs;
         var distOsrm = Math.round(routeOsrm.distance || 0);
         if (latlngsOsrm.length >= 2 && distOsrm > 0) {
-          return {
-            latlngs: latlngsOsrm,
-            distance: distOsrm,
-            flatSec: Math.round(distOsrm / 5),
-            sourceServer: "OSRM Vélo OSM"
-          };
+          return bikeRoute(latlngsOsrm, distOsrm, trackOsrm.ferry, "OSRM Vélo OSM");
         }
       }
     }
@@ -1938,12 +2001,14 @@ function encodePolyline(latlngs, precision) {
             tasks.push(
               sharedRoadBike(leg.from, leg.to, legIdx > 0, legIdx < it.legs.length - 1).then(function(bRoute) {
                 leg.distance = bRoute.distance;
-                leg.duration = bRoute.flatSec;
+                leg.ferry = bRoute.ferry;
+                leg.crossingSec = bRoute.ferry ? bRoute.ferry.sec : 0; // comptée ici, sinon l'heure à l'arrêt serait fausse
+                leg.duration = bRoute.flatSec + leg.crossingSec;
                 leg.adjustedDuration = null;
                 delete leg.dPlus;
                 delete leg.dMinus;
                 leg.legGeometry = { points: encodePolyline(bRoute.latlngs, 5), precision: 5 };
-                extras[i] += (bRoute.flatSec - origSec);
+                extras[i] += (leg.duration - origSec);
               }).catch(function(e) {
                 console.warn(e);
                 if (leg.convertedFromWalk) leg.mode = "WALK"; // pas de tracé vélo : on conserve la marche d'origine
@@ -1972,6 +2037,7 @@ function encodePolyline(latlngs, precision) {
             transitLeg: false,
             duration: bRoute.flatSec,
             distance: bRoute.distance,
+            ferry: bRoute.ferry,
             legGeometry: { points: encodePolyline(bRoute.latlngs, 5), precision: 5 }
           }]
         };
@@ -1988,8 +2054,8 @@ function encodePolyline(latlngs, precision) {
         // Même présentation qu'un trajet ouvert des autres modes ; la durée n'est donnée qu'une fois
         var approachNote = isReversedFalaise ? "" : '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("walk") + ' <strong>Marche</strong> : Dans le cas d\'une falaise d\'escalade, marche d\'approche finale non décrite ici et non comptée dans la durée.</div>';
         resultsDiv.innerHTML = headerHtml + approachNote + '<div class="nw-card' + (bikeDrawn ? ' selected' : '') + '">' +
-          '<div class="nw-card-header"><span>Vélo seul</span><span>Durée totale : ' + durStr + '</span></div>' +
-          '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("bike") + ' Vélo : <span class="nw-step-dur">' + distKm + ' km' + denivBadge + '</span> <span style="display:inline-block">Trajet prioritairement par voies cyclables et routes bitumées.</span></div></div>' +
+          '<div class="nw-card-header"><span>Vélo seul</span><span>' + (bRoute.ferry ? 'Durée à vélo, hors ferry : ' : 'Durée totale : ') + durStr + '</span></div>' +
+          '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("bike") + ' Vélo : <span class="nw-step-dur">' + distKm + ' km' + denivBadge + '</span>' + ferryNote(bRoute.ferry) + ' <span style="display:inline-block">Trajet prioritairement par voies cyclables et routes bitumées.</span></div></div>' +
           '<div class="nw-sum-meta">Tracé calculé par ' + bRoute.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var bikeCard = resultsDiv.querySelector(".nw-card");
         bikeCard.addEventListener("click", function() { if (!bikeCard.classList.contains("selected")) { bikeCard.classList.add("selected"); drawBike(); } });
@@ -2045,7 +2111,7 @@ function encodePolyline(latlngs, precision) {
         SUBURBAN: "Train de banlieue",
         SUBWAY: "Métro",
         METRO: "Métro",
-        FERRY: "Navette",
+        FERRY: "Bateau",
         AIRPLANE: "Avion",
         GONDOLA: "Téléphérique",
         CABLECAR: "Téléphérique",
@@ -2159,7 +2225,7 @@ function encodePolyline(latlngs, precision) {
             var line = lineName(leg);
             parts.push('<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m, translateMode(m)) + ' ' + escapeHtml(line || translateMode(m)) + '</span>');
           } else if (sec > 60 && (isWalkLeg(m) || isBikeLeg(m))) {
-            parts.push('<span>' + (isBikeLeg(m) ? iconHtml("bike", "Vélo") : iconHtml("walk", "Marche")) + " " + formatDuration(sec) + '</span>');
+            parts.push('<span>' + (isBikeLeg(m) ? iconHtml("bike", "Vélo") : iconHtml("walk", "Marche")) + " " + formatDuration(sec) + (leg.ferry ? " (avec ferry)" : "") + '</span>');
           }
         });
         var changes = transitCount === 0 ? "" : transitCount === 1 ? "Direct" : (transitCount - 1) + " correspondance" + (transitCount > 2 ? "s" : "");
@@ -2495,7 +2561,7 @@ function encodePolyline(latlngs, precision) {
                 denivStr += denivLabel(leg);
                 var infoParen = (distKm || denivStr) ? " (" + distKm + denivStr + ")" : "";
                 if (legSec > 60) {
-                  row.innerHTML = (isBikeLeg(m) ? iconHtml("bike") + " Vélo" : iconHtml("walk") + " Marche") + ' : <span class="nw-step-dur">' + stepDur + infoParen + '</span>';
+                  row.innerHTML = (isBikeLeg(m) ? iconHtml("bike") + " Vélo" : iconHtml("walk") + " Marche") + ' : <span class="nw-step-dur">' + stepDur + infoParen + '</span>' + ferryNote(leg.ferry, true);
                   stepsDiv.appendChild(row);
                 }
               }
