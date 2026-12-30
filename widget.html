@@ -1650,9 +1650,6 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 // plutôt que finir sur un sentier ; serrée pour un arrêt, une gare, une adresse ou l'autre extrémité du trajet.
 var SNAP_CLIFF_M = 450, SNAP_STOP_M = 50;
 
-// OSRM : distance à vol d'oiseau (m) au-delà de laquelle un ferry est recherché
-var OSRM_STEPS_MIN_M = 50000;
-
 // Trajet vélo rendu par un moteur : distance et durée à plat (5 m/s, soit 18 km/h) sans la traversée en ferry, s'il y en a une
 function bikeRoute(latlngs, totalM, ferry, server) {
   var bikeM = ferry ? Math.max(0, totalM - ferry.distance) : totalM;
@@ -1723,19 +1720,18 @@ async function fetchBrouterRoadBike(fromLat, fromLon, toLat, toLon, fromIsStop, 
   }
 
   // 3. Secours ultime : OSRM Vélo FOSSGIS (routing.openstreetmap.de). Il ne signale un ferry que si l'on demande les étapes :
-  // elles alourdissent la réponse, on ne les demande donc que pour les longs trajets.
+  // le tracé est reconstitué à partir d'elles, sans demander en plus le tracé complet (overview=false), pour une réponse légère.
   try {
-    var withSteps = distanceM([Number(fromLat), Number(fromLon)], [Number(toLat), Number(toLon)]) > OSRM_STEPS_MIN_M;
     var osrmUrl = "https://routing.openstreetmap.de/routed-bike/route/v1/driving/" +
       Number(fromLon).toFixed(6) + "," + Number(fromLat).toFixed(6) + ";" +
       Number(toLon).toFixed(6) + "," + Number(toLat).toFixed(6) +
-      (withSteps ? "?overview=false&steps=true&geometries=polyline" : "?overview=full&geometries=geojson");
+      "?overview=false&steps=true&geometries=polyline";
     var resOsrm = await fetchWithTimeout(osrmUrl, {}, 6000);
     if (resOsrm.ok) {
       var dataOsrm = await resOsrm.json();
-      if (dataOsrm && dataOsrm.routes && dataOsrm.routes[0] && (withSteps || dataOsrm.routes[0].geometry)) {
+      if (dataOsrm && dataOsrm.routes && dataOsrm.routes[0]) {
         var routeOsrm = dataOsrm.routes[0];
-        var trackOsrm = withSteps ? osrmStepsTrack(routeOsrm) : { latlngs: (routeOsrm.geometry.coordinates || []).map(function(c) { return [c[1], c[0]]; }), ferry: null };
+        var trackOsrm = osrmStepsTrack(routeOsrm);
         var latlngsOsrm = trackOsrm.latlngs;
         var distOsrm = Math.round(routeOsrm.distance || 0);
         if (latlngsOsrm.length >= 2 && distOsrm > 0) {
