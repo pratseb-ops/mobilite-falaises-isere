@@ -84,6 +84,12 @@
     #nw-map .leaflet-control-layers:not(.leaflet-control-layers-expanded) .leaflet-control-layers-toggle{display:flex}
     #nw-map .leaflet-control-layers-list{font-size:.9rem;color:#102a43}
     #nw-map .leaflet-control-layers-list label{display:block;margin:0;padding:7px 4px;cursor:pointer}
+    /* Bouton plein écran. « nw-full » : la carte occupe tout l'écran (plein écran du navigateur ou, à défaut, sur iPhone par exemple, toute la fenêtre) */
+    #nw-map .nw-full-btn{display:flex;align-items:center;justify-content:center;color:#005587;text-decoration:none}
+    #nw-map .nw-full-btn svg{width:18px;height:18px}
+    #nw-map-wrapper.nw-full{position:fixed;inset:0;z-index:2147483000;margin:0;border:none;border-radius:0;display:flex;flex-direction:column;width:100%;height:100%;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+    #nw-map-wrapper.nw-full #nw-map{flex:1 1 auto;height:auto;min-height:0}
+    #nw-map-wrapper.nw-full .nw-map-legend{flex:none;padding-bottom:max(7px,env(safe-area-inset-bottom))}
     .nw-map-legend{background:#f8fafc;padding:7px 12px;font-size:.84rem;line-height:1.2;color:#334e68;display:flex;flex-direction:column;gap:5px;border-top:1px solid #e2e8f0}
     .nw-legend-group{display:flex;flex-wrap:wrap;gap:4px 12px}
     .nw-legend-item{display:flex;align-items:center;gap:4px;white-space:nowrap}
@@ -264,6 +270,7 @@
       <option value="TRANSIT,WALK">Transports en commun + Marche</option>
       <option value="TRANSIT,BICYCLE">Transports en commun + Vélo </option>
       <option value="BICYCLE,WALK">Vélo seul</option>
+      <option value="WALK">À pied uniquement</option>
     </select>
     <label id="nw-nocarpool-wrap" class="nw-check"><input type="checkbox" id="nw-nocarpool"> Inclure les lignes de covoiturage (M covoit'Lignes+, Karos, BlaBlaCar Daily…)</label>
   </div>
@@ -296,7 +303,7 @@
   <div class="nw-credits">
     Itinéraires : <a href="https://transitous.org" target="_blank" rel="noopener">Transitous</a> (<a href="https://transitous.org/sources/" target="_blank" rel="noopener">sources des données</a>, <a href="https://transitous.org/donate/" target="_blank" rel="noopener">faire un don</a>), <a href="https://valhalla.github.io/valhalla/" target="_blank" rel="noopener">Valhalla</a> et <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a> (FOSSGIS), <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>
     • Relief : <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.fr" target="_blank" rel="noopener">CC BY 4.0</a>, données Copernicus), IGN, Valhalla
-    • Adresses : API Adresse (data.gouv.fr)
+    • Adresses et lieux : Géoplateforme <a href="https://geoservices.ign.fr" target="_blank" rel="noopener">IGN</a> (Base Adresse Nationale), <a href="https://photon.komoot.io" target="_blank" rel="noopener">Photon</a> (OpenStreetMap)
     • Cartes : © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, Plan IGN © <a href="https://geoservices.ign.fr" target="_blank" rel="noopener">IGN</a>, <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)
     • Falaises : <a href="https://ffmect38.fr" target="_blank" rel="noopener">FFME Isère</a>
     • Affichage : <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>, <a href="https://tabler.io/icons" target="_blank" rel="noopener">Tabler Icons</a> (MIT)<br>
@@ -321,8 +328,10 @@
       var FLUX_JSON_FALAISES   = "https://ffmect38.fr/map-data/?terms=&type=&status=&zone=";
       var API_TRANSITOUS_PLAN  = "https://api.transitous.org/api/v6/plan";
       var API_ELEVATION_URL    = "https://api.open-meteo.com/v1/elevation";
-      var API_ADRESSE_URL      = "https://api-adresse.data.gouv.fr/search/";
-      var API_ADRESSE_REVERSE  = "https://api-adresse.data.gouv.fr/reverse/";
+      // Adresses et lieux : service de l'IGN, qui a repris l'API Adresse (api-adresse.data.gouv.fr), puis Photon (OpenStreetMap) en complément
+      var API_ADRESSE_URL      = "https://data.geopf.fr/geocodage/search";
+      var API_ADRESSE_REVERSE  = "https://data.geopf.fr/geocodage/reverse";
+      var API_PHOTON_URL       = "https://photon.komoot.io/api"; // sans barre finale : avec elle, le navigateur refuse la réponse
       var LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
       var LEAFLET_JS  = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
 
@@ -345,6 +354,12 @@
         if (CARPOOL_PATTERN.test(txt)) return true;
         return CARPOOL_AGENCY_STRICT.test(leg.agencyName || "") || /(^|[^a-z])lane[^a-z]*covoit/i.test(txt);
       }
+      // Types de transport demandés à Transitous. M covoit' y est classé RIDE_SHARING (demande acceptée le 30/12/2026) : sans covoiturage,
+      // on demande donc tous les types sauf celui-là, sinon un covoiturage peut faire écarter un trajet régulier que le widget ne reçoit jamais.
+      // Liste tirée du fichier openapi.yaml de MOTIS (RAIL comprend tous les trains et le métro), à compléter si un type y est ajouté.
+      // Les noms ci-dessus restent utiles pour un covoiturage qui serait encore déclaré comme un bus.
+      var TRANSIT_MODES_ALL = "TRANSIT";
+      var TRANSIT_MODES_NO_CARPOOL = "TRAM,FERRY,AIRPLANE,BUS,COACH,RAIL,ODM,FUNICULAR,AERIAL_LIFT,OTHER";
       function itineraryHasCarpool(it) { return (it.legs || []).some(isCarpoolLeg); }
       // Vélo : exclusion d'office ; Marche : exclusion par défaut, sauf si la case « Inclure » est cochée
       function carpoolExcluded(mode) { return mode === "TRANSIT,BICYCLE" || (mode === "TRANSIT,WALK" && !chkNoCarpool.checked); }
@@ -456,11 +471,68 @@
         btnFond.title = "Changer le fond de carte";
         btnFond.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8.5 12 14l10-5.5z"/><path d="m2 13 10 5.5L22 13"/></svg>Fond';
         map.on("baselayerchange", function() { choixFond.collapse(); });
+        setupFullscreen(twoFingers);
         routeLayerGroup = L.layerGroup().addTo(map);
         pickLayerGroup = L.layerGroup().addTo(map);
         map.on("click", onMapPick);
         placeEndpoint("from", 45.1915, 5.7143, "<strong>Départ :</strong> Gare SNCF 38000 Grenoble", routeLayerGroup);
         setTimeout(function() { map.invalidateSize(); }, 250);
+      }
+
+      // Bouton plein écran. Si le navigateur ne sait pas mettre un élément en plein écran (iPhone), la carte est placée au bout de la page et remplit la fenêtre :
+      // laissée dans le widget, elle resterait enfermée dans son cadre.
+      function setupFullscreen(twoFingers) {
+        var wrap = document.getElementById("nw-map-wrapper"), marker = document.createComment("place de la carte"), btn = null, isFull = false, pageOverflow = "";
+        var ICONS = { open: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5", close: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" };
+        function nativeElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+        function show(on) {
+          isFull = on;
+          wrap.classList.toggle("nw-full", on);
+          var text = on ? "Quitter le plein écran" : "Afficher la carte en plein écran";
+          btn.title = text; btn.setAttribute("aria-label", text);
+          btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + (on ? ICONS.close : ICONS.open) + '"/></svg>';
+          // En plein écran, il n'y a plus de page à faire défiler : un seul doigt déplace la carte
+          if (twoFingers) { if (on) map.dragging.enable(); else map.dragging.disable(); }
+          setTimeout(function() { map.invalidateSize(); }, 60);
+        }
+        function openInWindow() {
+          if (isFull) return;
+          wrap.parentNode.insertBefore(marker, wrap);
+          document.body.appendChild(wrap);
+          pageOverflow = document.documentElement.style.overflow;
+          document.documentElement.style.overflow = "hidden";
+          show(true);
+        }
+        function closeInWindow() {
+          marker.parentNode.replaceChild(wrap, marker);
+          document.documentElement.style.overflow = pageOverflow;
+          show(false);
+          wrap.scrollIntoView({ block: "nearest" });
+        }
+        function toggle() {
+          if (marker.parentNode) { closeInWindow(); return; }
+          if (nativeElement() === wrap) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+          var request = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+          if (!request) { openInWindow(); return; }
+          var asked = request.call(wrap);
+          if (asked && asked.catch) asked.catch(openInWindow); // refusé (widget intégré dans un cadre, par exemple)
+        }
+        ["fullscreenchange", "webkitfullscreenchange"].forEach(function(name) {
+          document.addEventListener(name, function() { var on = nativeElement() === wrap; if (on !== isFull && !marker.parentNode) show(on); });
+        });
+        document.addEventListener("keydown", function(e) { if (e.key === "Escape" && marker.parentNode) closeInWindow(); });
+        var control = L.control({ position: "topleft" });
+        control.onAdd = function() {
+          var box = L.DomUtil.create("div", "leaflet-bar leaflet-control");
+          btn = L.DomUtil.create("a", "nw-full-btn", box);
+          btn.href = "#"; btn.setAttribute("role", "button");
+          L.DomEvent.disableClickPropagation(box);
+          L.DomEvent.on(btn, "click", function(e) { L.DomEvent.preventDefault(e); toggle(); });
+          L.DomEvent.on(btn, "keydown", function(e) { if (e.key === " ") { L.DomEvent.preventDefault(e); toggle(); } });
+          return box;
+        };
+        control.addTo(map);
+        show(false);
       }
 
       // Rappel affiché quand on fait glisser un seul doigt sur la carte
@@ -475,7 +547,7 @@
           if (!start) hide();
         }, { passive: true });
         mapEl.addEventListener("touchmove", function(e) {
-          if (!start || e.touches.length !== 1) return;
+          if (!start || e.touches.length !== 1 || map.dragging.enabled()) return;
           if (Math.abs(e.touches[0].clientX - start.x) + Math.abs(e.touches[0].clientY - start.y) < 12) return;
           hint.classList.add("visible");
           clearTimeout(timer); timer = setTimeout(hide, 1200);
@@ -1060,6 +1132,29 @@
 
       // ===== Combobox des falaises : on tape pour filtrer, ou on choisit dans la liste =====
       // Le <select> masqué reste la référence : choisir ici modifie sa valeur et déclenche son événement « change ».
+      // Téléphone : le clavier peut cacher la liste des propositions. On remonte alors la page, champ de saisie juste sous le menu du site,
+      // à l'affichage de la liste et à l'ouverture du clavier (la partie visible de l'écran rétrécit nettement).
+      var MENU_SITE_PX = 80; // hauteur laissée en haut pour le menu fixe du site
+      function keepListVisible(input, list) {
+        var view = window.visualViewport;
+        if (!view || !window.matchMedia("(pointer: coarse)").matches) return function() {};
+        function adjust() {
+          if (list.style.display !== "block" || document.activeElement !== input) return;
+          var bottom = view.offsetTop + view.height, box = list.getBoundingClientRect();
+          if (box.bottom <= bottom) return;
+          var top = view.offsetTop + Math.min(MENU_SITE_PX, view.height * 0.2);
+          var move = Math.min(box.bottom - bottom + 8, input.getBoundingClientRect().top - top);
+          if (move > 1) window.scrollBy({ top: move, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+        }
+        var lastHeight = view.height, timer = null;
+        view.addEventListener("resize", function() {
+          var smaller = lastHeight - view.height > 100; // le clavier, et non la barre d'adresse du navigateur
+          if (smaller || view.height > lastHeight) lastHeight = view.height;
+          if (smaller) { clearTimeout(timer); timer = setTimeout(adjust, 150); }
+        });
+        return function() { setTimeout(adjust, 0); };
+      }
+
       function setupFalaiseCombobox() {
         var combo = document.getElementById("nw-falaise-combo"), input = document.getElementById("nw-falaise-search");
         var arrow = document.getElementById("nw-falaise-arrow"), list = document.getElementById("nw-falaise-list");
@@ -1126,6 +1221,7 @@
           var n = document.createElement("div"); n.className = "nw-combo-note"; n.textContent = text; list.appendChild(n);
         }
 
+        var showAboveKeyboard = keepListVisible(input, list);
         function openList(query) {
           var words = toWords(query);
           list.innerHTML = "";
@@ -1148,6 +1244,7 @@
           // Liste complète : la falaise déjà choisie est placée au milieu
           var sel = !words.length && list.querySelector(".active");
           if (sel) list.scrollTop = sel.offsetTop - (list.clientHeight - sel.offsetHeight) / 2;
+          showAboveKeyboard();
         }
 
         function closeList() {
@@ -1391,13 +1488,73 @@
         return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
       }
 
+      // Mots utiles d'un texte : sans accents, sans les petits mots (« de », « la »...), sauf les nombres
+      function usefulWords(t) {
+        var all = normalizeStr(t).split(/[^a-z0-9]+/).filter(Boolean), kept = all.filter(function(w) { return w.length > 2 && !/^(les|des|sur|aux)$/.test(w) || /[0-9]/.test(w); });
+        return kept.length ? kept : all;
+      }
+      // Classe les lieux trouvés. Les services citent volontiers un homonyme à l'autre bout de la France : on tient compte des mots tapés retrouvés
+      // (ou de la note de l'IGN, qui tolère les fautes de frappe), des mots en trop dans le nom, de la distance à Grenoble,
+      // et l'on préfère un village ou un hameau à un arrêt ou une rue du même nom.
+      function ratePlace(query, place) {
+        var q = usefulWords(query), l = usefulWords(place.label), n = usefulWords(place.name || place.label);
+        var starts = function(w, x) { return x.indexOf(w) === 0; }; // un mot en cours de frappe compte s'il commence un mot du libellé
+        place.words = q.length ? q.filter(function(w) { return l.some(function(x) { return starts(w, x); }); }).length / q.length : 0;
+        var exact = n.length ? n.filter(function(x) { return q.some(function(w) { return starts(w, x); }); }).length / n.length : 0;
+        place.km = distanceM([45.1885, 5.7245], [place.lat, place.lon]) / 1000;
+        place.score = Math.max(place.words, place.ign || 0);
+        var match = place.ign ? (place.words + place.ign) / 2 : place.words;
+        place.rank = 0.55 * match + 0.15 * exact + 0.3 / (1 + Math.pow(place.km / 80, 2)) + (place.settled ? 0.08 : 0);
+        return place;
+      }
+      function firstOf(v) { return String((Array.isArray(v) ? v[0] : v) || ""); }
+      // IGN : adresses (Base Adresse Nationale) et lieux connus (hameaux, sommets, gares, équipements...)
+      async function searchIgn(query) {
+        var res = await fetchWithTimeout(API_ADRESSE_URL + "?q=" + encodeURIComponent(query) + "&index=address,poi&lat=45.1885&lon=5.7245&limit=" + PLACES_MAX, {}, 6000);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return ((await res.json()).features || []).map(function(f) {
+          var p = f.properties || {}, label = p.label, name = p.name;
+          if (!label) { // un lieu n'a pas de libellé tout prêt
+            var town = [firstOf(p.postcode), firstOf(p.city)].filter(Boolean).join(" "), poi = firstOf(p.name) || firstOf(p.toponym);
+            name = poi;
+            if (!firstOf(p.city)) label = [firstOf(p.postcode), poi].filter(Boolean).join(" "); // commune
+            else label = poi && normalizeStr(poi) !== normalizeStr(firstOf(p.city)) ? poi + ", " + town : town;
+          } else if (p.postcode && label.indexOf(p.postcode) === -1) label = p.postcode + " " + label;
+          return { label: label, name: firstOf(name), ign: Number(p.score) || 0, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+        }).filter(function(x) { return x.label; });
+      }
+      // Photon : lieux d'OpenStreetMap, dans le monde entier. Il ne donne pas de note.
+      async function searchPhoton(query) {
+        var res = await fetchWithTimeout(API_PHOTON_URL + "?q=" + encodeURIComponent(query) + "&lang=fr&lat=45.1885&lon=5.7245&limit=" + PLACES_MAX, {}, 4000);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return ((await res.json()).features || []).map(function(f) {
+          var p = f.properties || {}, street = [p.housenumber, p.street].filter(Boolean).join(" "), town = [p.postcode, p.city || p.county].filter(Boolean).join(" ");
+          var label = [p.name, street, town, p.countrycode && p.countrycode !== "FR" ? p.country : ""].filter(function(x, i, all) { return x && all.indexOf(x) === i; }).join(", ");
+          return { label: label, name: p.name || street, settled: /^(city|district|locality)$/.test(p.type || ""), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+        }).filter(function(x) { return x.label; });
+      }
+      // Cherche d'abord à l'IGN ; Photon n'est interrogé que si l'IGN n'a rien de sûr dans la région ou ne répond pas (serveur public gratuit, à ménager)
+      var PLACES_MAX = 5, IGN_SCORE_SUFFICIENT = 0.7, IGN_NEAR_KM = 100;
+      async function searchPlaces(query) {
+        var found = [], ignError = null;
+        try { found = await searchIgn(query); } catch (e) { ignError = e; }
+        found.forEach(function(x) { ratePlace(query, x); });
+        if (!found.some(function(x) { return x.ign >= IGN_SCORE_SUFFICIENT && x.words === 1 && x.km <= IGN_NEAR_KM; })) {
+          try { found = found.concat((await searchPhoton(query)).map(function(x) { return ratePlace(query, x); })); }
+          catch (e2) { if (ignError) throw ignError; console.warn("Photon indisponible :", e2); }
+        }
+        found.sort(function(a, b) { return b.rank - a.rank; });
+        return found.filter(function(x, i) { return !found.slice(0, i).some(function(y) { return normalizeStr(y.label) === normalizeStr(x.label); }); }).slice(0, PLACES_MAX + 2);
+      }
+
       function setupAutocomplete(inputId, listId, setCoords, includeGeolocOption) {
         var input = document.getElementById(inputId), list = document.getElementById(listId), timeout = null, seq = 0;
+        var showAboveKeyboard = keepListVisible(input, list);
         function addGeolocItem() {
           var g = document.createElement("div"); g.className = "nw-suggestion-item nw-suggestion-geoloc"; g.innerHTML = iconHtml("locate") + " Utiliser ma position actuelle (GPS)";
           g.addEventListener("click", function() { list.style.display = "none"; triggerGeolocation(); }); list.appendChild(g);
         }
-        if (includeGeolocOption) input.addEventListener("focus", function() { if (input.value.trim().length < 3) { list.innerHTML = ""; addGeolocItem(); list.style.display = "block"; } });
+        if (includeGeolocOption) input.addEventListener("focus", function() { if (input.value.trim().length < 3) { list.innerHTML = ""; addGeolocItem(); list.style.display = "block"; showAboveKeyboard(); } });
         input.addEventListener("input", function() {
           setCoords(null);
           if (includeGeolocOption) { fromHint.style.color = "#486581"; fromHint.textContent = "Sélectionnez une adresse ou cliquez sur « Ma position »."; }
@@ -1422,21 +1579,19 @@
           if (query.length < 3) { if (includeGeolocOption) { list.innerHTML = ""; addGeolocItem(); list.style.display = "block"; } else list.style.display = "none"; return; }
           timeout = setTimeout(async function() {
             try {
-              var res = await fetch(API_ADRESSE_URL + "?q=" + encodeURIComponent(query) + "&lat=45.1885&lon=5.7245&limit=5");
-              var data = await res.json(); if (mySeq !== seq) return; list.innerHTML = "";
+              var places = await searchPlaces(query); if (mySeq !== seq) return; list.innerHTML = "";
               if (includeGeolocOption) addGeolocItem();
-              if (data.features && data.features.length > 0) {
-                data.features.forEach(function(feat) {
-                  var item = document.createElement("div"); item.className = "nw-suggestion-item"; item.textContent = feat.properties.label;
+              if (places.length > 0) {
+                places.forEach(function(place) {
+                  var item = document.createElement("div"); item.className = "nw-suggestion-item"; item.textContent = place.label;
                   item.addEventListener("click", function() {
-                    var la = feat.geometry.coordinates[1], lo = feat.geometry.coordinates[0];
-                    input.value = feat.properties.label; setCoords(la + "," + lo); list.style.display = "none";
-                    showPickMarker(includeGeolocOption ? "from" : "to", la, lo, feat.properties.label);
-                    if (map) map.panTo([la, lo]);
+                    input.value = place.label; setCoords(place.lat + "," + place.lon); list.style.display = "none";
+                    showPickMarker(includeGeolocOption ? "from" : "to", place.lat, place.lon, place.label);
+                    if (map) map.panTo([place.lat, place.lon]);
                   });
                   list.appendChild(item);
                 });
-                list.style.display = "block";
+                list.style.display = "block"; showAboveKeyboard();
               } else if (!includeGeolocOption) list.style.display = "none";
             } catch (e) { console.warn(e); }
           }, 300);
@@ -1448,12 +1603,10 @@
         async function resolveTyped() {
           var query = input.value.trim();
           if (query.length < 3) return null;
-          var res = await fetchWithTimeout(API_ADRESSE_URL + "?q=" + encodeURIComponent(query) + "&lat=45.1885&lon=5.7245&limit=1", {}, 6000);
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          var data = await res.json(), feat = data.features && data.features[0];
-          if (!feat || !(feat.properties.score >= ADRESSE_SCORE_MIN) || input.value.trim() !== query) return null;
-          var la = feat.geometry.coordinates[1], lo = feat.geometry.coordinates[0], label = feat.properties.label;
-          input.value = label; setCoords(la + "," + lo);
+          var place = (await searchPlaces(query))[0];
+          if (!place || !(place.score >= ADRESSE_SCORE_MIN) || input.value.trim() !== query) return null;
+          var label = place.label;
+          input.value = label; setCoords(place.lat + "," + place.lon);
           var hintEl = includeGeolocOption ? fromHint : document.getElementById("nw-to-hint");
           hintEl.style.color = "#2e7d32"; hintEl.textContent = "Adresse retenue : " + label + ".";
           return label;
@@ -1564,7 +1717,7 @@
         });
 
         if (mode === "TRANSIT,BICYCLE") {
-          params.append("transitModes", "TRANSIT");
+          params.append("transitModes", excludeCarpool ? TRANSIT_MODES_NO_CARPOOL : TRANSIT_MODES_ALL);
           params.append("preTransitModes", "BIKE,WALK");
           params.append("postTransitModes", "BIKE,WALK");
           params.append("directModes", "BIKE");
@@ -1577,7 +1730,7 @@
           params.append("directModes", "BIKE");
           params.append("maxDirectTime", "28800");
         } else {
-          params.append("transitModes", "TRANSIT");
+          params.append("transitModes", excludeCarpool ? TRANSIT_MODES_NO_CARPOOL : TRANSIT_MODES_ALL);
           params.append("preTransitModes", "WALK");
           params.append("postTransitModes", "WALK");
           params.append("directModes", "WALK");
@@ -1685,6 +1838,38 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 // Tolérance d'accrochage à la route (Valhalla) : large côté falaise (ou arrivée pointée sur la carte / saisie en GPS), pour s'arrêter au bord d'une route
 // plutôt que finir sur un sentier ; serrée pour un arrêt, une gare, une adresse ou l'autre extrémité du trajet.
 var SNAP_CLIFF_M = 450, SNAP_STOP_M = 50;
+
+// Trajet entièrement à pied : Valhalla d'abord, OSRM en secours. Mêmes 4,25 km/h à plat que la marche des autres modes ; le relief est ajouté ensuite.
+// Difficulté maximale des sentiers (échelle suisse, OpenStreetMap) : 3 = « randonnée en montagne exigeante » (T3, choix de Sébastien, 31/12/2026). OSRM n'a pas ce réglage.
+var HIKING_MAX = 3;
+async function fetchWalkRoute(from, to) {
+  var lastError = null, walk = function(latlngs, distM, ferry, server) {
+    var walkM = ferry ? Math.max(0, distM - ferry.distance) : distM;
+    return { latlngs: latlngs, distance: walkM, flatSec: Math.round(walkM / 1.18), ferry: ferry, sourceServer: server };
+  };
+  try {
+    var res = await fetchWithTimeout("https://valhalla1.openstreetmap.de/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        locations: [{ lat: from[0], lon: from[1] }, { lat: to[0], lon: to[1] }],
+        costing: "pedestrian",
+        costing_options: { pedestrian: { max_hiking_difficulty: HIKING_MAX, use_ferry: 0 } },
+        directions_options: { units: "km" }
+      })
+    }, 10000);
+    if (!res.ok) throw new Error("Valhalla HTTP " + res.status);
+    var trip = (await res.json()).trip, pts = decodePolyline(trip.legs[0].shape, 6), dist = Math.round((trip.summary.length || 0) * 1000);
+    if (pts.length >= 2 && dist > 0) return walk(pts, dist, valhallaFerry(trip.legs[0]), "Valhalla OSM");
+  } catch (e) { lastError = e; }
+  try {
+    var resO = await fetchWithTimeout("https://routing.openstreetmap.de/routed-foot/route/v1/driving/" + from[1].toFixed(6) + "," + from[0].toFixed(6) + ";" + to[1].toFixed(6) + "," + to[0].toFixed(6) + "?overview=false&steps=true&geometries=polyline", {}, 10000);
+    if (!resO.ok) throw new Error("OSRM HTTP " + resO.status);
+    var route = (await resO.json()).routes[0], track = osrmStepsTrack(route);
+    if (track.latlngs.length >= 2 && route.distance > 0) return walk(track.latlngs, Math.round(route.distance), track.ferry, "OSRM à pied OSM");
+  } catch (e2) { lastError = e2; }
+  throw lastError || new Error("aucun chemin trouvé");
+}
 
 // Trajet vélo rendu par un moteur : distance et durée à plat (5 m/s, soit 18 km/h) sans la traversée en ferry, s'il y en a une
 function bikeRoute(latlngs, totalM, ferry, server) {
@@ -1891,7 +2076,7 @@ function encodePolyline(latlngs, precision) {
         });
       }
 
-      // Mode Transports + Vélo : Transitous écarte beaucoup de cars au profit du covoiturage. On complète donc avec
+      // Mode Transports + Vélo : Transitous peut écarter des cars au profit d'un long trajet à vélo. On complète donc avec
       // les trajets du mode marche, dont les longues marches de début et de fin sont converties en vélo.
       async function queryTransitBike(fromCoords, toCoords, dateStr, timeStr, arriveBy, numItin) {
         var failures = [];
@@ -2053,6 +2238,7 @@ function encodePolyline(latlngs, precision) {
             var origSec = getLegDurationSec(leg);
             tasks.push(
               sharedRoadBike(leg.from, leg.to, legIdx > 0, legIdx < it.legs.length - 1).then(function(bRoute) {
+                leg.ownTrack = true;
                 leg.distance = bRoute.distance;
                 leg.ferry = bRoute.ferry;
                 leg.crossingSec = bRoute.ferry ? bRoute.ferry.sec : 0; // comptée ici, sinon l'heure à l'arrêt serait fausse
@@ -2088,6 +2274,7 @@ function encodePolyline(latlngs, precision) {
           legs: [{
             mode: "BICYCLE",
             transitLeg: false,
+            ownTrack: true,
             duration: bRoute.flatSec,
             distance: bRoute.distance,
             ferry: bRoute.ferry,
@@ -2109,9 +2296,57 @@ function encodePolyline(latlngs, precision) {
         resultsDiv.innerHTML = headerHtml + approachNote + '<div class="nw-card' + (bikeDrawn ? ' selected' : '') + '">' +
           '<div class="nw-card-header"><span>Vélo seul</span><span>' + (bRoute.ferry ? 'Durée à vélo, hors ferry : ' : 'Durée totale : ') + durStr + '</span></div>' +
           '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("bike") + ' Vélo : <span class="nw-step-dur">' + distKm + ' km' + denivBadge + '</span>' + ferryNote(bRoute.ferry) + ' <span style="display:inline-block">Trajet prioritairement par voies cyclables et routes bitumées.</span></div></div>' +
-          '<div class="nw-sum-meta">Tracé calculé par ' + bRoute.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
+          trackGapNote(fakeItin.legs, fParts, tParts) + '<div class="nw-sum-meta">Tracé calculé par ' + bRoute.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var bikeCard = resultsDiv.querySelector(".nw-card");
         bikeCard.addEventListener("click", function() { if (!bikeCard.classList.contains("selected")) { bikeCard.classList.add("selected"); drawBike(); } });
+      }
+
+      // Mode « À pied uniquement »
+      async function calculateWalkOnly(fromCoordsStr, toCoordsStr, fromTitle, destTitle, headerHtml, fallbackBottomHtml, resultsDiv, isStale) {
+        var a = fromCoordsStr.split(",").map(Number), b = toCoordsStr.split(",").map(Number), route = null;
+        try { route = await fetchWalkRoute(a, b); }
+        catch (e) {
+          if (isStale()) return;
+          console.warn("Calcul à pied impossible :", e);
+          resultsDiv.innerHTML = headerHtml + '<div class="nw-error">Aucun trajet à pied n\'a pu être calculé : les deux points sont trop éloignés, aucun chemin ne les relie, ou les serveurs de calcul ne répondent pas.</div>' + fallbackBottomHtml;
+          return;
+        }
+        if (isStale()) return;
+        var trip = {
+          duration: route.flatSec,
+          legs: [{
+            mode: "WALK", transitLeg: false, ownTrack: true, duration: route.flatSec, distance: route.distance, ferry: route.ferry,
+            legGeometry: { points: encodePolyline(route.latlngs, 5), precision: 5 }
+          }]
+        };
+        await enrichItinerariesWithElevation([trip]);
+        if (isStale()) return;
+        var leg = trip.legs[0], drawWalk = function() { drawItineraryOnMap(trip, fromCoordsStr, toCoordsStr, fromTitle, destTitle); }, drawn = !routeErased;
+        if (drawn) drawWalk();
+        resultsDiv.innerHTML = headerHtml + '<div class="nw-card' + (drawn ? ' selected' : '') + '">' +
+          '<div class="nw-card-header"><span>À pied uniquement</span><span>Durée totale : ' + formatDuration(getLegDurationSec(leg)) + '</span></div>' +
+          '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("walk") + ' Marche : <span class="nw-step-dur">' + (route.distance / 1000).toFixed(1) + ' km' + denivLabel(leg) + '</span>' + ferryNote(route.ferry) + ' <span style="display:inline-block">Durée estimée sans les pauses. Le trajet peut emprunter des sentiers de montagne exigeants (T3) : vérifiez leur état et leur difficulté avant de partir.</span></div></div>' +
+          trackGapNote(trip.legs, a, b) + '<div class="nw-sum-meta">Tracé calculé par ' + route.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
+        var card = resultsDiv.querySelector(".nw-card");
+        card.addEventListener("click", function() { if (!card.classList.contains("selected")) { card.classList.add("selected"); drawWalk(); } });
+      }
+      // Tous les modes : tracé à pied ou à vélo qui ne va pas jusqu'au point demandé, ou qui n'en part pas. Rien si le trajet commence ou finit par un transport.
+      // Transitous compte cette partie dans ses durées (à plat, à vol d'oiseau) ; les tracés demandés par le widget (« ownTrack ») ne la comptent pas.
+      var TRACK_GAP_NOTE_M = 80; // écart à partir duquel on prévient
+      function trackGapNote(legs, from, to) {
+        var first = (legs || [])[0], last = (legs || [])[(legs || []).length - 1], gaps = [], counted = [];
+        function check(leg, atEnd, point, text, where) {
+          if (!leg || isTransitLeg(leg)) return;
+          var pts = legTrackPoints(leg);
+          if (pts.length < 2) return;
+          var m = Math.round(distanceM(point, pts[atEnd ? pts.length - 1 : 0]) / 10) * 10;
+          if (m >= TRACK_GAP_NOTE_M) { gaps.push(text + " à environ " + m + " m " + where); counted.push(!leg.ownTrack); }
+        }
+        check(first, false, from, "commence", "du départ");
+        check(last, true, to, "s'arrête", "de l'arrivée");
+        if (!gaps.length) return "";
+        var note = counted.every(Boolean) ? " : cette partie est comptée à plat dans la durée." : counted.some(Boolean) ? "." : " : cette partie n'est pas comptée.";
+        return '<div class="nw-tight">⚠️ Le tracé ' + gaps.join(" et ") + " (à vol d'oiseau)" + note + '</div>';
       }
 
       // Libellé de dénivelé commun (D+ et D- affichés dès 15 m)
@@ -2170,7 +2405,8 @@ function encodePolyline(latlngs, precision) {
         CABLECAR: "Téléphérique",
         AERIALLIFT: "Téléphérique",
         AREALLIFT: "Téléphérique",
-        FUNICULAR: "Funiculaire"
+        FUNICULAR: "Funiculaire",
+        RIDESHARING: "Covoiturage"
       };
 
       // Catégorie de couleur : train / tram / câble / bus (par défaut)
@@ -2358,7 +2594,7 @@ function encodePolyline(latlngs, precision) {
 
         // Date déjà passée (heure de Paris) : inutile d'interroger Transitous
         var askedDate = document.getElementById("nw-date").value;
-        if (selectMode.value.indexOf("BICYCLE") !== 0 && askedDate && askedDate < new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Paris" })) {
+        if (selectMode.value.indexOf("TRANSIT") === 0 && askedDate && askedDate < new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Paris" })) {
           showFormError("La date choisie (" + askedDate.split("-").reverse().join("/") + ") est déjà passée : vérifiez le jour et l’année.");
           return false;
         }
@@ -2396,6 +2632,7 @@ function encodePolyline(latlngs, precision) {
         var brouterFallbackBanner = ""; // <-- LIGNE 1 À AJOUTER
 
         try {
+          if (mode === "WALK") { await calculateWalkOnly(activeCoordsFrom, activeCoordsTo, fromTitle, destTitle, headerHtml, ouraFallbackHtml, resultsDiv, isStale); return; }
           if (isBikeOnlyMode) {
             try {
               await calculateBikeFallbackOSRM(activeCoordsFrom, activeCoordsTo, fromTitle, destTitle, headerHtml, ouraFallbackHtml, resultsDiv, isStale);
@@ -2418,7 +2655,8 @@ function encodePolyline(latlngs, precision) {
 
           if (itineraries.length === 0) {
             var fallbackMsgHtml = "";
-            var carpoolNote = itineraries.carpoolRemoved ? '<br><em>' + itineraries.carpoolRemoved + ' itinéraire(s) utilisant le covoiturage ont été écartés' + (mode === "TRANSIT,WALK" ? ' (cochez « Inclure les lignes de covoiturage » pour les voir)' : '') + '.</em>' : '';
+            var carpoolNote = itineraries.carpoolRemoved ? '<br><em>' + itineraries.carpoolRemoved + ' itinéraire(s) utilisant le covoiturage ont été écartés' + (mode === "TRANSIT,WALK" ? ' (cochez « Inclure les lignes de covoiturage » pour les voir)' : '') + '.</em>'
+              : mode === "TRANSIT,WALK" && carpoolExcluded(mode) ? '<br><em>Le covoiturage n\'est pas compris dans cette recherche (cochez « Inclure les lignes de covoiturage » pour l\'ajouter).</em>' : '';
             if (mode === "TRANSIT,WALK") {
               fallbackMsgHtml = '<div class="nw-error">' +
                 'Aucun itinéraire en <strong>Transports en commun + Marche</strong> trouvé pour cet horaire et cette date.' + carpoolNote + '<br>' +
@@ -2629,7 +2867,7 @@ function encodePolyline(latlngs, precision) {
             detail.className = "nw-detail";
             detail.innerHTML = headerRowHtml;
             detail.appendChild(stepsDiv);
-            detail.insertAdjacentHTML("beforeend", MAP_BTN_HTML);
+            detail.insertAdjacentHTML("beforeend", trackGapNote(it.legs, activeCoordsFrom.split(",").map(Number), activeCoordsTo.split(",").map(Number)) + MAP_BTN_HTML);
             card.appendChild(detail);
 
             function selectCard() {
