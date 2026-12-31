@@ -140,6 +140,35 @@
     .nw-badge-tram{color:#6d28d9}
     .nw-badge-bus{color:#7c3f12}
     .nw-badge-cable{color:#0e7490}
+    /* Détail d'un trajet en frise : une ligne par lieu (heure, point, nom), puis l'étape qui en part. Le trait a la couleur du tracé sur la carte. */
+    .nw-tl{margin-top:4px;color:#334e68;font-size:.9rem;line-height:1.45}
+    .nw-tl-row{display:grid;grid-template-columns:3.1em 16px minmax(0,1fr);column-gap:8px;position:relative}
+    .nw-tl.nw-tl-notime .nw-tl-row{grid-template-columns:16px minmax(0,1fr)}
+    .nw-tl-time{font-size:1rem;font-weight:700;color:#102a43;text-align:right;font-variant-numeric:tabular-nums}
+    .nw-tl-rail{position:relative}
+    .nw-tl-rail::before{content:"";position:absolute;left:6px;top:.75em;bottom:-.75em;width:4px;background:var(--nw-c,#9fb3c8)}
+    .nw-tl-row:last-child .nw-tl-rail::before{display:none}
+    .nw-tl-joined .nw-tl-rail::before{bottom:0}
+    .nw-tl-follow .nw-tl-rail::before{top:0}
+    .nw-tl-follow .nw-tl-rail::after,.nw-tl-follow .nw-tl-name{display:none}
+    .nw-tl .nw-tl-joined .nw-step-row{padding-bottom:4px}
+    .nw-tl-total{color:#486581}
+    .nw-tl-walk .nw-tl-rail::before,.nw-tl-change .nw-tl-rail::before{background:repeating-linear-gradient(to bottom,var(--nw-c) 0 4px,transparent 4px 9px)}
+    .nw-tl-change .nw-tl-rail::before{left:7px;width:2px}
+    .nw-tl-bike .nw-tl-rail::before{background:repeating-linear-gradient(to bottom,var(--nw-c) 0 10px,transparent 10px 16px)}
+    .nw-tl-rail::after{content:"";position:absolute;z-index:1;left:2px;top:.36em;width:12px;height:12px;box-sizing:border-box;border:3px solid var(--nw-dot,#486581);border-radius:50%;background:#fff}
+    .nw-tl-end .nw-tl-rail::after{background:var(--nw-dot)}
+    .nw-tl-name{font-size:1rem;font-weight:700;color:#102a43;overflow-wrap:anywhere}
+    .nw-tl .nw-step-row{margin:1px 0 0;padding-bottom:12px;font-size:.86rem;overflow-wrap:anywhere}
+    .nw-tl-change .nw-step-row{color:#486581}
+    .nw-tl-row:last-child{padding-bottom:4px}
+    .nw-steps.nw-tl .nw-badge{margin-right:0;font-size:inherit;padding:0}
+    .nw-tl-note{margin-top:3px;font-size:.82rem;color:#486581}
+    .nw-tl-warn{margin-top:3px;font-size:.84rem;color:#b45309}
+    #nw-results .nw-tl-link{display:inline;margin:-6px 0;padding:6px 2px;border:none;background:none;box-shadow:none;color:#005587;font:inherit;text-decoration:underline;text-underline-offset:2px;white-space:nowrap;cursor:pointer}
+    #nw-results .nw-tl-link:focus-visible{outline:2px solid #005587}
+    .nw-tl-stops{display:none;margin:6px 0 2px;padding:8px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-left:3px solid #005587;border-radius:5px;font-size:.82rem;color:#1e293b;cursor:auto;overflow-wrap:break-word}
+    .nw-tl-stops span:last-child{flex:none;margin-left:8px}
     .nw-site-info{background:#e6f0f7;border-radius:6px;padding:10px 14px;margin-bottom:12px;font-size:.9rem;color:#102a43;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
     .nw-site-info a{color:#005587;font-weight:600;text-decoration:underline}
     .nw-vg-box{background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #15803d;color:#14532d;padding:12px 14px;border-radius:6px;font-size:.88rem;margin-top:10px;margin-bottom:12px;line-height:1.5}
@@ -594,15 +623,14 @@
       // Nom de ligne à afficher : « displayName » depuis la v4 de l'API (« routeShortName » y est vide ou technique pour les trains)
       function lineName(leg) { return leg.displayName || leg.routeShortName || leg.route || ""; }
 
-      // Libellé d'un transport : type, transporteur (si demandé), ligne. Pour un TER, Transitous répète « TER » dans le numéro
-      // et parfois dans le nom du transporteur : on écrit « Train TER 885605 (ZOU !) » au lieu de « Train TER ZOU ! TER TER 885605 ».
+      // Libellé d'un transport : type, ligne, puis transporteur entre parenthèses si demandé. Transitous répète parfois le type dans le nom
+      // de la ligne ou du transporteur : on écrit « Train TER 885605 (ZOU !) » et « TGV INOUI 6908 (SNCF Voyageurs) ».
       function transportLabel(leg, withAgency) {
         var type = translateMode(String(leg.mode || "").toUpperCase()), line = lineName(leg), agency = withAgency ? (leg.agencyName || "") : "";
-        if (type === "Train TER" && /^TER\s+\S/.test(line)) {
-          agency = agency.replace(/\s+TER$/, "").replace(/^SNCF VOYAGEURS$/, "SNCF Voyageurs");
-          return "Train " + line + (agency && agency !== "TER" ? " (" + agency + ")" : "");
-        }
-        return [type, agency, line].filter(Boolean).join(" ");
+        agency = agency.replace(/^SNCF VOYAGEURS$/, "SNCF Voyageurs");
+        if (type === "Train TER" && /^TER\s+\S/.test(line)) { type = "Train"; agency = agency.replace(/(^|\s+)TER$/, ""); }
+        if (line.toLowerCase().indexOf(type.toLowerCase() + " ") === 0) type = "";
+        return [type, line, agency && agency !== line ? "(" + agency + ")" : ""].filter(Boolean).join(" ");
       }
 
       // Lignes sur réservation. Les transporteurs l'indiquent passage par passage dans leurs fichiers d'horaires (GTFS), mais Transitous
@@ -703,7 +731,7 @@
       // Mention à afficher après les kilomètres à vélo ; « counted » : la traversée est comptée dans la durée (transports en commun + vélo)
       function ferryNote(ferry, counted) {
         if (!ferry) return "";
-        return ' <em style="color:#b45309;display:inline-block;">+ ferry' + (ferry.names.length ? " " + escapeHtml(ferry.names.join(", ")) : "") + ' (' + (ferry.distance / 1000).toFixed(1) + ' km) : horaires et billet à vérifier' +
+        return ' <em style="color:#b45309;display:inline-block;">+ ferry' + (ferry.names.length ? " " + escapeHtml(ferry.names.join(", ")) : "") + ' (' + kmLabel(ferry.distance) + ') : horaires et billet à vérifier' +
           (counted ? ' (traversée comptée : environ ' + formatDuration(ferry.sec) + ', sans l\'attente)' : '') + '</em>';
       }
       // Numéro du point du tracé le plus proche de « p », cherché à partir du point « start »
@@ -1016,11 +1044,13 @@
       function toggleLineTimetable(btnElement, panelElement, leg) {
         if (panelElement.style.display === "block") {
           panelElement.style.display = "none";
-          btnElement.innerHTML = iconHtml("clock") + " Voir les arrêts ▾";
+          btnElement.textContent = "voir les arrêts";
+          btnElement.setAttribute("aria-expanded", "false");
           return;
         }
         panelElement.style.display = "block";
-        btnElement.innerHTML = iconHtml("clock") + " Masquer les arrêts ▴";
+        btnElement.textContent = "masquer les arrêts";
+        btnElement.setAttribute("aria-expanded", "true");
 
         if (panelElement.getAttribute("data-loaded") === "1") return;
 
@@ -2288,14 +2318,12 @@ function encodePolyline(latlngs, precision) {
         // Lieu modifié pendant le calcul : résultat affiché, mais pas dessiné
         var drawBike = function() { drawItineraryOnMap(fakeItin, fromCoordsStr, toCoordsStr, fromTitle, destTitle); }, bikeDrawn = !routeErased;
         if (bikeDrawn) drawBike();
-        var distKm = (bRoute.distance / 1000).toFixed(1);
         var durStr = formatDuration(getLegDurationSec(leg));
-        var denivBadge = denivLabel(leg);
         // Même présentation qu'un trajet ouvert des autres modes ; la durée n'est donnée qu'une fois
         var approachNote = isReversedFalaise ? "" : '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("walk") + ' <strong>Marche</strong> : Dans le cas d\'une falaise d\'escalade, marche d\'approche finale non décrite ici et non comptée dans la durée.</div>';
         resultsDiv.innerHTML = headerHtml + approachNote + '<div class="nw-card' + (bikeDrawn ? ' selected' : '') + '">' +
           '<div class="nw-card-header"><span>Vélo seul</span><span>' + (bRoute.ferry ? 'Durée à vélo, hors ferry : ' : 'Durée totale : ') + durStr + '</span></div>' +
-          '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("bike") + ' Vélo : <span class="nw-step-dur">' + distKm + ' km' + denivBadge + '</span>' + ferryNote(bRoute.ferry) + ' <span style="display:inline-block">Trajet prioritairement par voies cyclables et routes bitumées.</span></div></div>' +
+          buildTimeline(fakeItin, fromTitle, destTitle, null, null, 'Trajet prioritairement par voies cyclables et routes bitumées.').outerHTML +
           trackGapNote(fakeItin.legs, fParts, tParts) + '<div class="nw-sum-meta">Tracé calculé par ' + bRoute.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var bikeCard = resultsDiv.querySelector(".nw-card");
         bikeCard.addEventListener("click", function() { if (!bikeCard.classList.contains("selected")) { bikeCard.classList.add("selected"); drawBike(); } });
@@ -2325,7 +2353,7 @@ function encodePolyline(latlngs, precision) {
         if (drawn) drawWalk();
         resultsDiv.innerHTML = headerHtml + '<div class="nw-card' + (drawn ? ' selected' : '') + '">' +
           '<div class="nw-card-header"><span>À pied uniquement</span><span>Durée totale : ' + formatDuration(getLegDurationSec(leg)) + '</span></div>' +
-          '<div class="nw-steps"><div class="nw-step-row">' + iconHtml("walk") + ' Marche : <span class="nw-step-dur">' + (route.distance / 1000).toFixed(1) + ' km' + denivLabel(leg) + '</span>' + ferryNote(route.ferry) + ' <span style="display:inline-block">Durée estimée sans les pauses. Le trajet peut emprunter des sentiers de montagne exigeants (T3) : vérifiez leur état et leur difficulté avant de partir.</span></div></div>' +
+          buildTimeline(trip, fromTitle, destTitle, null, null, 'Durée estimée sans les pauses. Le trajet peut emprunter des sentiers de montagne exigeants (T3) : vérifiez leur état et leur difficulté avant de partir.').outerHTML +
           trackGapNote(trip.legs, a, b) + '<div class="nw-sum-meta">Tracé calculé par ' + route.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var card = resultsDiv.querySelector(".nw-card");
         card.addEventListener("click", function() { if (!card.classList.contains("selected")) { card.classList.add("selected"); drawWalk(); } });
@@ -2504,6 +2532,135 @@ function encodePolyline(latlngs, precision) {
       document.getElementById("nw-results").addEventListener("click", function(e) {
         if (e.target.closest && e.target.closest(".nw-map-btn")) scrollToEl(document.getElementById("nw-map-wrapper"), "start");
       });
+
+      // ===== Détail d'un trajet, en frise verticale (tous les modes) =====
+      var WALK_COLOR = "#f26a00", BIKE_COLOR = "#2e7d32", WAIT_COLOR = "#9fb3c8";
+      function kmLabel(m) { return (m / 1000).toFixed(1).replace(".", ",") + " km"; }
+      // Espaces insécables : « 41 min », « 2,4 km » et « +59 m D+ » ne sont pas coupés en fin de ligne
+      function unbreakable(text) { return text.replace(/(\d) (min|km|m)(?![a-zé])/g, "$1\u00a0$2").replace(/ (D[+-])/g, "\u00a0$1"); }
+      // Adresse très longue : coupée après un mot (nom complet au survol et sur la carte)
+      function shortPlace(name) {
+        name = String(name || "").trim();
+        return name.length <= 70 ? name : name.slice(0, 67).replace(/[\s,]+\S*$/, "") + "…";
+      }
+      // Étape à pied ou à vélo : « À pied 41 min • 2,4 km • +59 m D+ »
+      function moveText(leg, withDuration) {
+        var bike = isBikeLeg(String(leg.mode || "").toUpperCase());
+        return unbreakable([(bike ? "À vélo" : "À pied") + (withDuration ? " " + formatDuration(getLegDurationSec(leg)) : ""), leg.distance >= 50 ? kmLabel(leg.distance) : ""].filter(Boolean).join(" • ") + denivLabel(leg));
+      }
+      // startMs et endMs : départ et arrivée affichés dans l'en-tête ; absents (vélo seul, à pied uniquement), la frise n'a pas de colonne d'heures.
+      // note : phrase d'information placée sous l'étape (HTML)
+      function buildTimeline(it, fromTitle, destTitle, startMs, endMs, note) {
+        var legs = it.legs || [], timed = !!startMs, box = document.createElement("div"), first = -1, last = -1;
+        box.className = "nw-steps nw-tl" + (timed ? "" : " nw-tl-notime");
+        legs.forEach(function(l, i) { if (isTransitLeg(l)) { if (first < 0) first = i; last = i; } });
+
+        // Ajoute un lieu ; renvoie sa ligne
+        function place(ms, name, endColor) {
+          var row = document.createElement("div");
+          row.className = "nw-tl-row" + (endColor ? " nw-tl-end" : "");
+          if (endColor) row.style.setProperty("--nw-dot", endColor);
+          row.innerHTML = (timed ? '<div class="nw-tl-time">' + (ms ? formatTimestampTime(ms) : "") + '</div>' : '') + '<div class="nw-tl-rail"></div>' +
+            '<div><div class="nw-tl-name" title="' + escapeHtml(name || "") + '">' + escapeHtml(shortPlace(name)) + '</div></div>';
+          box.appendChild(row);
+          return row;
+        }
+        // Ajoute sous un lieu l'étape qui en part
+        function step(row, kind, color, html) {
+          if (kind) row.classList.add("nw-tl-" + kind);
+          row.style.setProperty("--nw-c", color);
+          var div = document.createElement("div");
+          div.className = "nw-step-row";
+          div.innerHTML = html;
+          row.lastChild.appendChild(div);
+          return div;
+        }
+        // Ajoute une étape à la suite, sans lieu entre les deux
+        function follow(previous) {
+          var row = place(null, "");
+          row.classList.add("nw-tl-follow");
+          previous.classList.add("nw-tl-joined");
+          return row;
+        }
+        function waitHtml(min) { return iconHtml("clock") + unbreakable(" Attente " + formatDuration(min * 60)); }
+        function warn(html) { return '<div class="nw-tl-warn">⚠️ ' + html + '</div>'; }
+        // Marche ou vélo du début ou de la fin (moins de 30 s : rien à montrer)
+        function shown(leg) { return getLegDurationSec(leg) >= 30; }
+        function move(row, leg, intro) {
+          var bike = isBikeLeg(String(leg.mode || "").toUpperCase());
+          return step(row, bike ? "bike" : "walk", bike ? BIKE_COLOR : WALK_COLOR, (intro || "") + iconHtml(bike ? "bike" : "walk") + " " + moveText(leg, timed) + ferryNote(leg.ferry, timed) + (note ? '<div class="nw-tl-note">' + note + '</div>' : ''));
+        }
+        // Plusieurs étapes de suite sans transport : le lieu entre deux n'a pas toujours de nom
+        function moves(row, list, ms) {
+          list.forEach(function(leg, i) {
+            if (i) { var n = leg.from && leg.from.name; row = place(ms, /^(START|END)$/.test(n || "") ? "" : n); }
+            move(row, leg);
+            ms += getLegDurationSec(leg) * 1000;
+          });
+          return row;
+        }
+
+        var before = (first < 0 ? legs : legs.slice(0, first)).filter(shown);
+        if (before.length || first < 0) {
+          var access = moves(place(startMs, fromTitle || "Départ", PIN_FROM), before, startMs), boardMs = first < 0 ? null : getLegStartMs(legs[first]);
+          // Attente avant le premier transport : calculée sur les heures et durées affichées, pour qu'elles s'enchaînent sans trou
+          if (boardMs && startMs && before.length) {
+            var accessMs = before.reduce(function(t, l) { return t + getLegDurationSec(l) * 1000; }, 0);
+            var firstWait = Math.floor(boardMs / 60000) - Math.floor(startMs / 60000) - before.reduce(function(t, l) { return t + Math.round(getLegDurationSec(l) / 60); }, 0);
+            if (firstWait > 0 && boardMs - startMs - accessMs >= 60000) step(follow(access), "change", WAIT_COLOR, waitHtml(firstWait));
+          }
+        }
+
+        for (var i = first; first >= 0 && i <= last; i++) {
+          var leg = legs[i];
+          if (!isTransitLeg(leg)) continue;
+          var m = String(leg.mode || "").toUpperCase(), endLegMs = getLegEndMs(leg), color = TRANSIT_COLORS[modeCategory(m)], label = transportLabel(leg);
+          var body = step(place(getLegStartMs(leg), leg.from ? leg.from.name : ""), "", color,
+            '<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m) + ' ' + escapeHtml(label) + '</span>' + escapeHtml(transportLabel(leg, true).slice(label.length)) + ' • ' + unbreakable(formatDuration(getLegDurationSec(leg))) + ' • ');
+          addStopsLink(body, leg);
+          var booking = bookingNote(leg);
+          if (booking) body.insertAdjacentHTML("beforeend", warn(booking.long));
+          else if (/^(ODM|FLEX)$/.test(normMode(m))) body.insertAdjacentHTML("beforeend", warn("Réservation probablement nécessaire auprès du transporteur"));
+          // Ligne déclarée scolaire par le transporteur (types GTFS 712 et 713). M Réso ne transmet pas cette information.
+          if (/^71[23]$/.test(String(leg.routeType))) body.insertAdjacentHTML("beforeend", warn("Ligne scolaire : vérifiez auprès du transporteur qu’elle est ouverte à tous et qu’elle circule ce jour-là"));
+
+          var arrival = place(endLegMs, leg.to ? leg.to.name : "");
+          if (i === last) {
+            moves(arrival, legs.slice(last + 1).filter(shown), endLegMs);
+            break;
+          }
+          // Correspondance : durée totale, puis le déplacement (trait de la marche ou du vélo) et l'attente (trait gris), chacun sur sa ligne
+          var next = i + 1;
+          while (!isTransitLeg(legs[next])) next++;
+          var nextMs = getLegStartMs(legs[next]), haveMin = endLegMs && nextMs ? Math.round((nextMs - endLegMs) / 60000) : null, waitMin = haveMin;
+          if (legs[next].interlineWithPreviousLeg) { step(arrival, "change", WAIT_COLOR, "Restez à bord : le véhicule change de ligne"); continue; }
+          var moving = legs.slice(i + 1, next).filter(shown), at = arrival, lastMove = null;
+          var total = '<div class="nw-tl-total">Correspondance' + (haveMin === null ? "" : unbreakable(" " + formatDuration(haveMin * 60))) + '</div>';
+          moving.forEach(function(leg2, k) {
+            if (k) at = follow(at);
+            lastMove = move(at, leg2, k ? "" : total);
+            if (waitMin !== null) waitMin -= Math.round(getLegDurationSec(leg2) / 60);
+          });
+          // Marche ou vélo plus long que le temps disponible : pas d'attente, avertissement à la place
+          if (lastMove && legs[next].tightNote) lastMove.insertAdjacentHTML("beforeend", '<div class="nw-tight">⚠️ ' + legs[next].tightNote + ' Vous risquez de manquer ce départ.</div>');
+          else if (!moving.length || waitMin > 0) step(moving.length ? follow(at) : at, "change", WAIT_COLOR, (moving.length ? "" : total) + (waitMin > 0 ? waitHtml(waitMin) : ""));
+        }
+
+        if (first < 0 || legs.slice(last + 1).some(shown)) place(endMs, destTitle || "Arrivée", PIN_TO);
+        return box;
+      }
+      function addStopsLink(body, leg) {
+        var btn = document.createElement("button"), panel = document.createElement("div");
+        btn.type = "button";
+        btn.className = "nw-tl-link";
+        btn.textContent = "voir les arrêts";
+        btn.setAttribute("aria-expanded", "false");
+        panel.className = "nw-tl-stops";
+        btn.addEventListener("click", function(e) { e.stopPropagation(); toggleLineTimetable(btn, panel, leg); });
+        panel.addEventListener("click", function(e) { e.stopPropagation(); });
+        body.appendChild(btn);
+        body.appendChild(panel);
+      }
 
       // Résumé d'un trajet : horaires, durée, enchaînement des transports, correspondances
       function compactSummaryHtml(it, num, day, dep, arr, dur, fastestBadge) {
@@ -2797,71 +2954,7 @@ function encodePolyline(latlngs, precision) {
             if (TRAJETS_COMPACTS) card.innerHTML = '<div class="nw-sum" role="button" tabindex="0" aria-expanded="false">' + compactSummaryHtml(it, index + 1, day, dep, arr, dur, fastestBadge) + '</div>';
             var headerRowHtml = '<div class="nw-card-header">' + fastestBadge + '<span>Option ' + (index + 1) + ' — ' + day + dep + ' ➔ ' + arr + '</span><span>Durée totale : ' + dur + '</span></div>';
 
-            var stepsDiv = document.createElement("div");
-            stepsDiv.className = "nw-steps";
-
-            (it.legs || []).forEach(function(leg) {
-              var m = String(leg.mode || "").toUpperCase();
-              var legStartMs = getLegStartMs(leg);
-              var legEndMs = getLegEndMs(leg);
-              var legSec = getLegDurationSec(leg);
-              var stepDur = formatDuration(legSec);
-              var row = document.createElement("div");
-              row.className = "nw-step-row";
-
-              if (isTransitLeg(leg)) {
-                var fromName = leg.from ? leg.from.name : "";
-                var toName = leg.to ? leg.to.name : "";
-                var legDep = legStartMs ? formatTimestampTime(legStartMs) : "";
-                var legArr = legEndMs ? formatTimestampTime(legEndMs) : "";
-                var timeSpan = (legDep && legArr) ? " • " + legDep + " ➔ " + legArr : "";
-
-                row.innerHTML = '<span class="' + getTransitBadgeClass(m) + '">' + transitIcon(m) + ' ' + escapeHtml(transportLabel(leg, true)) + '</span>' +
-                  '<span class="nw-step-dur">' + stepDur + timeSpan + '</span> De <strong>' + escapeHtml(fromName) + '</strong> à <strong>' + escapeHtml(toName) + '</strong> ';
-
-                if (leg.tightNote) stepsDiv.insertAdjacentHTML("beforeend", '<div class="nw-step-row nw-tight">⚠️ ' + leg.tightNote + ' Vous risquez de manquer ce départ.</div>');
-                var booking = bookingNote(leg);
-                if (booking) {
-                  row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ ' + booking.long + '</em> ');
-                } else if (/^(ODM|FLEX)$/.test(normMode(m))) {
-                  row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ Réservation probablement nécessaire auprès du transporteur</em> ');
-                }
-                // Ligne déclarée scolaire par le transporteur (types GTFS 712 et 713). M Réso ne transmet pas cette information.
-                if (/^71[23]$/.test(String(leg.routeType))) {
-                  row.insertAdjacentHTML("beforeend", '<em style="color:#b45309;">⚠️ Ligne scolaire : vérifiez auprès du transporteur qu’elle est ouverte à tous et qu’elle circule ce jour-là</em> ');
-                }
-
-                var schedBtn = document.createElement("button");
-                schedBtn.type = "button";
-                schedBtn.innerHTML = iconHtml("clock") + " Voir les arrêts ▾";
-                schedBtn.style.cssText = "margin-left:6px;padding:2px 8px;font-size:.78rem;font-weight:600;color:#005587;background:#e6f0f7;border:1px solid #9fb3c8;border-radius:4px;cursor:pointer;vertical-align:middle;";
-
-                var schedPanel = document.createElement("div");
-                schedPanel.style.cssText = "display:none;margin-top:6px;margin-bottom:8px;padding:8px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-left:3px solid #005587;border-radius:5px;font-size:.82rem;color:#1e293b;cursor:auto;";
-
-                schedBtn.addEventListener("click", function(e) {
-                  e.stopPropagation();
-                  toggleLineTimetable(schedBtn, schedPanel, leg);
-                });
-
-                schedPanel.addEventListener("click", function(e) {
-                  e.stopPropagation();
-                });
-
-                row.appendChild(schedBtn);
-                row.appendChild(schedPanel);
-                stepsDiv.appendChild(row);
-              } else if (isWalkLeg(m) || isBikeLeg(m)) {
-                var distKm = leg.distance ? (leg.distance / 1000).toFixed(1) + " km" : "";
-                var denivStr = "";
-                denivStr += denivLabel(leg);
-                var infoParen = (distKm || denivStr) ? " (" + distKm + denivStr + ")" : "";
-                if (legSec > 60) {
-                  row.innerHTML = (isBikeLeg(m) ? iconHtml("bike") + " Vélo" : iconHtml("walk") + " Marche") + ' : <span class="nw-step-dur">' + stepDur + infoParen + '</span>' + ferryNote(leg.ferry, true);
-                  stepsDiv.appendChild(row);
-                }
-              }
-            });
+            var stepsDiv = buildTimeline(it, fromTitle, destTitle, startMs, adjEndMs);
 
             var detail = document.createElement("div");
             detail.className = "nw-detail";
