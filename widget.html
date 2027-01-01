@@ -70,7 +70,7 @@
     .nw-loading{display:flex;align-items:center;justify-content:center;padding:18px 14px;background:#e6f0f7;border:1px solid #9fb3c8;border-radius:6px;color:#005587;font-size:.95rem;font-weight:600}
     .nw-loading .nw-spinner{flex:none;width:1.3em;height:1.3em;margin-right:12px}
     /* Marge gardée au-dessus lors du défilement automatique (menu fixe du site) */
-    #nw-results,#nw-map-wrapper,#nw-form-msg,.nw-card{scroll-margin-top:80px;scroll-margin-bottom:20px}
+    #nw-results,#nw-map-wrapper,#nw-form-msg,.nw-card{scroll-margin-top:var(--nw-menu-px,80px);scroll-margin-bottom:20px}
     /* Carte à deux doigts sur écran tactile */
     #nw-map-touch-hint{position:absolute;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;background:rgba(16,42,67,.55);color:#fff;font-size:1rem;font-weight:600;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
     #nw-map-touch-hint.visible{opacity:1}
@@ -163,7 +163,6 @@
     .nw-tl-change .nw-step-row{color:#486581}
     .nw-tl-row:last-child{padding-bottom:4px}
     .nw-steps.nw-tl .nw-badge{margin-right:0;font-size:inherit;padding:0}
-    .nw-tl-note{margin-top:3px;font-size:.82rem;color:#486581}
     .nw-tl-warn{margin-top:3px;font-size:.84rem;color:#b45309}
     #nw-results .nw-tl-link{display:inline;margin:-6px 0;padding:6px 2px;border:none;background:none;box-shadow:none;color:#005587;font:inherit;text-decoration:underline;text-underline-offset:2px;white-space:nowrap;cursor:pointer}
     #nw-results .nw-tl-link:focus-visible{outline:2px solid #005587}
@@ -196,6 +195,17 @@
     .nw-oura-fallback a,.nw-copy-btn{display:inline-block;padding:8px 14px;background:#fff;border:1px solid #005587;color:#005587;border-radius:5px;font-weight:600;font-size:.88rem;text-decoration:none;cursor:pointer}
     .nw-oura-fallback a:hover,.nw-copy-btn:hover{background:#e6f0f7}
     .nw-hint{font-size:.85rem;color:#486581;margin-top:4px}
+    /* Conseils valables pour tous les trajets affichés, toujours au même endroit : au-dessus des options */
+    .nw-notes{background:#f1f5f9;border:1px solid #cbd5e1;border-left:4px solid #005587;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:.85rem;line-height:1.45;color:#334e68}
+    .nw-notes summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
+    .nw-notes summary::-webkit-details-marker{display:none}
+    .nw-notes summary>span:first-child{flex:1}
+    .nw-notes summary strong{color:#102a43}
+    .nw-notes-arrow{color:#005587;font-size:1.1rem;line-height:1}
+    .nw-notes[open] .nw-notes-arrow{transform:rotate(180deg)}
+    .nw-notes[open] .nw-notes-gist{display:none}
+    .nw-notes ul{list-style:none;margin:6px 0 0;padding:0}
+    .nw-notes li{margin:4px 0 0;padding:0}
     .nw-group label.nw-check{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:8px 0 0;font-size:.9rem;font-weight:400;color:#334e68;cursor:pointer}
     .nw-group label.nw-check input{width:auto;flex:none;margin:0;padding:0;box-shadow:none}
     /* ===== Affichage compact (téléphone / colonne étroite) ===== */
@@ -1164,7 +1174,23 @@
       // Le <select> masqué reste la référence : choisir ici modifie sa valeur et déclenche son événement « change ».
       // Téléphone : le clavier peut cacher la liste des propositions. On remonte alors la page, champ de saisie juste sous le menu du site,
       // à l'affichage de la liste et à l'ouverture du clavier (la partie visible de l'écran rétrécit nettement).
-      var MENU_SITE_PX = 80; // hauteur laissée en haut pour le menu fixe du site
+      var MENU_SITE_PX = 80; // hauteur laissée en haut pour le menu fixe du site, au minimum
+      // Hauteur réelle : le menu du site passe sur deux lignes à certaines largeurs (tablette en paysage). On suit les éléments fixes
+      // empilés en haut de l'écran (barre WordPress, menu). Si aucun n'est trouvé, le minimum ci-dessus s'applique.
+      function siteMenuPx() {
+        var bottom = 0;
+        for (var i = 0; i < 4; i++) {
+          var el = document.elementFromPoint(window.innerWidth / 2, bottom + 1), found = 0;
+          for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+            if (el === wrapperEl || el.id === "nw-map-wrapper") break;
+            var box = el.getBoundingClientRect();
+            if (/^(fixed|sticky)$/.test(getComputedStyle(el).position) && box.top <= bottom + 1 && box.height < window.innerHeight / 3) found = Math.max(found, box.bottom);
+          }
+          if (found <= bottom) break;
+          bottom = found;
+        }
+        return Math.max(MENU_SITE_PX, Math.ceil(bottom) + 8);
+      }
       function keepListVisible(input, list) {
         var view = window.visualViewport;
         if (!view || !window.matchMedia("(pointer: coarse)").matches) return function() {};
@@ -1172,7 +1198,7 @@
           if (list.style.display !== "block" || document.activeElement !== input) return;
           var bottom = view.offsetTop + view.height, box = list.getBoundingClientRect();
           if (box.bottom <= bottom) return;
-          var top = view.offsetTop + Math.min(MENU_SITE_PX, view.height * 0.2);
+          var top = view.offsetTop + Math.min(siteMenuPx(), view.height * 0.2);
           var move = Math.min(box.bottom - bottom + 8, input.getBoundingClientRect().top - top);
           if (move > 1) window.scrollBy({ top: move, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
         }
@@ -1442,7 +1468,7 @@
             ? " Cliquez sur la carte pour placer le DÉPART."
             : " Cliquez sur la carte pour placer l'ARRIVÉE.");
           pickBanner.style.display = "block";
-          document.getElementById("nw-map-wrapper").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          scrollToEl(document.getElementById("nw-map-wrapper"), "nearest");
         } else {
           pickBanner.style.display = "none";
         }
@@ -1739,7 +1765,7 @@
         var params = new URLSearchParams({
           fromPlace: fromCoords,
           toPlace: toCoords,
-          numItineraries: String((numItin || 4) * (excludeCarpool ? 2 : 1)),
+          numItineraries: String(numItin || 8), // autant avec ou sans covoiturage, sinon cocher la case peut faire perdre un bon trajet
           maxWalkTime: mode.indexOf("BICYCLE") !== -1 ? "14400" : "10800",
           elevationCosts: "HIGH",
           useRoutedTransfers: "true",
@@ -1787,16 +1813,14 @@
           if (data && Array.isArray(data.direct)) list = list.concat(data.direct);
         }
         // On feuillette les créneaux suivants/précédents (curseurs de page Transitous) :
-        //  - s'il n'y a aucun trajet utilisable à l'horaire demandé
-        //  - si le covoiturage est exclu : les lignes de covoiturage remplissent les pages de Transitous,
-        //    on continue donc jusqu'à disposer de quelques vrais trajets
+        // on continue jusqu'à disposer de quelques trajets utilisables, que le covoiturage soit inclus ou non
         if (mode !== "BICYCLE,WALK" && !maxFinalWalkSec) {
           var countUsable = function(l) {
             return l.filter(function(it) {
               return (it.legs || []).some(isTransitLeg) && !(excludeCarpool && itineraryHasCarpool(it));
             }).length;
           };
-          var targetUsable = excludeCarpool ? 3 : 1;
+          var targetUsable = 3;
           var tryDirs = arriveBy ? ["earlier", "later"] : ["later", "earlier"];
           var maxPages = [6, 3];
           var deadline = Date.now() + PAGING_MAX_MS;
@@ -2030,6 +2054,8 @@ function encodePolyline(latlngs, precision) {
       var WALK_TO_BIKE_MIN_M = 800;    // au-dessus : marche de début/fin convertie en vélo
       var MAX_TRANSIT_BIKE_RESULTS = 6;
       var LEAST_BIKE_SLOTS = 2;        // dont places réservées aux trajets demandant le moins de vélo
+      var RESERVE_MAX_TRIPS = 3;       // trajets de réserve (même jour, le moins de vélo), montrés seulement s'il reste moins de trajets que cela
+      var SAME_DAY_MARGIN_MS = 6 * 3600000; // trajet d'un autre jour gardé s'il reste à moins de 6 h de l'heure demandée (autour de minuit)
       var LEAST_BIKE_MAX_GAP_MS = 4 * 3600000; // … à condition de rester à moins de 4 h de l'horaire demandé
 
       // Identifie un trajet par ses transports en commun (ligne + heure + arrêts), pour éviter les doublons
@@ -2069,7 +2095,7 @@ function encodePolyline(latlngs, precision) {
           var limitSec = Math.max(CLOSER_MIN_WALK_SEC, Math.round(rawSec[best] * CLOSER_WALK_RATIO));
           if (limitSec >= rawSec[best]) return [];
           var timer, late = new Promise(function(resolve) { timer = setTimeout(function() { resolve([]); }, CLOSER_TIMEOUT_MS); });
-          var found = await Promise.race([queryTransitousPlan(fromCoords, toCoords, "TRANSIT,WALK", dateStr, timeStr, arriveBy, 4, excludeCarpool, null, false, limitSec), late]);
+          var found = await Promise.race([queryTransitousPlan(fromCoords, toCoords, "TRANSIT,WALK", dateStr, timeStr, arriveBy, 8, excludeCarpool, null, false, limitSec), late]);
           clearTimeout(timer);
           found = dropPointlessTrips(found.filter(function(it) { return transitLegsOf(it).length && !known[transitSignature(it)]; }), wantedMs, arriveBy);
           found.forEach(function(it) { it.closerStop = true; });
@@ -2148,11 +2174,27 @@ function encodePolyline(latlngs, precision) {
           var leastBike = others.filter(function(it) { return transitLegsOf(it).length && gap(it) <= LEAST_BIKE_MAX_GAP_MS; })
             .sort(function(a, b) { return (accessM(a) - accessM(b)) || (gap(a) - gap(b)); }).slice(0, LEAST_BIKE_SLOTS);
           var kept = nearest.concat(leastBike);
+          var candidates = merged;
           merged = kept.concat(others.filter(function(it) { return kept.indexOf(it) === -1; })).slice(0, MAX_TRANSIT_BIKE_RESULTS);
+          // Réserve : une fois le relief compté, de longs trajets à vélo sont souvent écartés, et un car plus tardif doit alors pouvoir les remplacer
+          var reserve = candidates.filter(function(it) { return merged.indexOf(it) === -1 && transitLegsOf(it).length && isRequestedDay(it, wantedMs, arriveBy); })
+            .sort(function(a, b) { return (accessM(a) - accessM(b)) || (gap(a) - gap(b)); }).slice(0, RESERVE_MAX_TRIPS);
+          merged.reserve = reserve;
         }
         merged.carpoolRemoved = (res[0].carpoolRemoved || 0) + (res[1].carpoolRemoved || 0);
         merged.closerTrips = res[2].filter(function(it) { return !seen[transitSignature(it)]; });
         return merged;
+      }
+
+      // Trajet du jour demandé, ou proche de l'heure demandée autour de minuit
+      function isRequestedDay(it, wantedMs, arriveBy) {
+        var ms = parseMotisTimeMs(arriveBy ? it.endTime : it.startTime);
+        return formatTimestampDate(ms) === formatTimestampDate(wantedMs) || Math.abs(ms - wantedMs) <= SAME_DAY_MARGIN_MS;
+      }
+      // Les trajets des autres jours ne sont montrés que s'il n'y a aucun transport le jour demandé
+      function keepRequestedDay(list, wantedMs, arriveBy) {
+        var sameDay = list.filter(function(it) { return !transitLegsOf(it).length || isRequestedDay(it, wantedMs, arriveBy); });
+        return sameDay.some(function(it) { return transitLegsOf(it).length; }) ? sameDay : list;
       }
 
       function transitLegsOf(it) { return (it.legs || []).filter(isTransitLeg); }
@@ -2320,13 +2362,32 @@ function encodePolyline(latlngs, precision) {
         if (bikeDrawn) drawBike();
         var durStr = formatDuration(getLegDurationSec(leg));
         // Même présentation qu'un trajet ouvert des autres modes ; la durée n'est donnée qu'une fois
-        var approachNote = isReversedFalaise ? "" : '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("walk") + ' <strong>Marche</strong> : Dans le cas d\'une falaise d\'escalade, marche d\'approche finale non décrite ici et non comptée dans la durée.</div>';
-        resultsDiv.innerHTML = headerHtml + approachNote + '<div class="nw-card' + (bikeDrawn ? ' selected' : '') + '">' +
+        resultsDiv.innerHTML = headerHtml + travelNotesHtml("BICYCLE,WALK", [fakeItin]) + '<div class="nw-card' + (bikeDrawn ? ' selected' : '') + '">' +
           '<div class="nw-card-header"><span>Vélo seul</span><span>' + (bRoute.ferry ? 'Durée à vélo, hors ferry : ' : 'Durée totale : ') + durStr + '</span></div>' +
-          buildTimeline(fakeItin, fromTitle, destTitle, null, null, 'Trajet prioritairement par voies cyclables et routes bitumées.').outerHTML +
+          buildTimeline(fakeItin, fromTitle, destTitle, null, null).outerHTML +
           trackGapNote(fakeItin.legs, fParts, tParts) + '<div class="nw-sum-meta">Tracé calculé par ' + bRoute.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var bikeCard = resultsDiv.querySelector(".nw-card");
         bikeCard.addEventListener("click", function() { if (!bikeCard.classList.contains("selected")) { bikeCard.classList.add("selected"); drawBike(); } });
+      }
+
+      // Encadré « À savoir » : mêmes phrases, même ordre et même place dans tous les modes, au-dessus des options.
+      // Ce qui ne concerne qu'un trajet (tracé incomplet, correspondance serrée, réservation…) reste dans ce trajet.
+      // Replié, l'encadré garde l'essentiel sur une ligne ; ouvert ou replié, il reste dans cet état aux calculs suivants.
+      var travelNotesOpen = false;
+      document.getElementById("nw-results").addEventListener("toggle", function(e) { if (e.target.classList.contains("nw-notes")) travelNotesOpen = e.target.open; }, true);
+      var WALK_NOTE_MIN_M = 500; // en Transports + Vélo, longueur de marche à partir de laquelle le conseil sur la marche est affiché
+      function travelNotesHtml(mode, itineraries) {
+        var byBike = mode.indexOf("BICYCLE") !== -1, withTransit = mode.indexOf("TRANSIT") !== -1, lines = [], gist = [];
+        var longWalk = (itineraries || []).some(function(it) {
+          return (it.legs || []).some(function(l) { return isWalkLeg(String(l.mode || "").toUpperCase()) && (l.distance || 0) >= WALK_NOTE_MIN_M; });
+        });
+        function add(icon, title, short, text) { gist.push(short); lines.push('<li>' + iconHtml(icon) + ' <strong>' + title + '</strong> : ' + text + '</li>'); }
+        if (!byBike || longWalk) add("walk", "Marche", "sentiers parfois exigeants", "le trajet peut emprunter des sentiers de montagne exigeants (T3, voire plus). Vérifiez leur état et leur difficulté avant de partir.");
+        if (byBike) {
+          add("bike", "Vélo", (isReversedFalaise ? "marche depuis la falaise" : "marche d'approche") + " pouvant être délicate et non comptabilisée", "trajet par voies cyclables et routes bitumées dans la mesure du possible. " + (isReversedFalaise ? "Le début du trajet, depuis la falaise," : "La fin de l'accès") + " peut emprunter un sentier pédestre non carrossable, voire des sentiers de montagne exigeants (niveau T3). Cette partie n'est le plus souvent pas comptabilisée dans la durée.");
+        }
+        if (byBike && withTransit && (itineraries || []).some(function(it) { return transitLegsOf(it).length; })) add("train", "Vélo à bord", "vélo à bord à vérifier", "vérifiez auprès du transporteur que le vélo est accepté (réservation souvent obligatoire en TGV et en car longue distance).");
+        return '<details class="nw-notes"' + (travelNotesOpen ? ' open' : '') + '><summary><span><strong>À savoir avant de partir</strong><span class="nw-notes-gist"> : ' + gist.join(", ") + '</span></span><span class="nw-notes-arrow" aria-hidden="true">▾</span></summary><ul>' + lines.join("") + '</ul></details>';
       }
 
       // Mode « À pied uniquement »
@@ -2351,9 +2412,9 @@ function encodePolyline(latlngs, precision) {
         if (isStale()) return;
         var leg = trip.legs[0], drawWalk = function() { drawItineraryOnMap(trip, fromCoordsStr, toCoordsStr, fromTitle, destTitle); }, drawn = !routeErased;
         if (drawn) drawWalk();
-        resultsDiv.innerHTML = headerHtml + '<div class="nw-card' + (drawn ? ' selected' : '') + '">' +
+        resultsDiv.innerHTML = headerHtml + travelNotesHtml("WALK", [trip]) + '<div class="nw-card' + (drawn ? ' selected' : '') + '">' +
           '<div class="nw-card-header"><span>À pied uniquement</span><span>Durée totale : ' + formatDuration(getLegDurationSec(leg)) + '</span></div>' +
-          buildTimeline(trip, fromTitle, destTitle, null, null, 'Durée estimée sans les pauses. Le trajet peut emprunter des sentiers de montagne exigeants (T3) : vérifiez leur état et leur difficulté avant de partir.').outerHTML +
+          buildTimeline(trip, fromTitle, destTitle, null, null).outerHTML +
           trackGapNote(trip.legs, a, b) + '<div class="nw-sum-meta">Tracé calculé par ' + route.sourceServer + '</div>' + MAP_BTN_HTML + '</div>' + fallbackBottomHtml;
         var card = resultsDiv.querySelector(".nw-card");
         card.addEventListener("click", function() { if (!card.classList.contains("selected")) { card.classList.add("selected"); drawWalk(); } });
@@ -2468,6 +2529,7 @@ function encodePolyline(latlngs, precision) {
 
       function scrollToEl(el, block) {
         var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        wrapperEl.style.setProperty("--nw-menu-px", siteMenuPx() + "px");
         el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: block });
       }
       // Saisie incomplète : message juste sous le bouton, et non sous la carte
@@ -2549,8 +2611,7 @@ function encodePolyline(latlngs, precision) {
         return unbreakable([(bike ? "À vélo" : "À pied") + (withDuration ? " " + formatDuration(getLegDurationSec(leg)) : ""), leg.distance >= 50 ? kmLabel(leg.distance) : ""].filter(Boolean).join(" • ") + denivLabel(leg));
       }
       // startMs et endMs : départ et arrivée affichés dans l'en-tête ; absents (vélo seul, à pied uniquement), la frise n'a pas de colonne d'heures.
-      // note : phrase d'information placée sous l'étape (HTML)
-      function buildTimeline(it, fromTitle, destTitle, startMs, endMs, note) {
+      function buildTimeline(it, fromTitle, destTitle, startMs, endMs) {
         var legs = it.legs || [], timed = !!startMs, box = document.createElement("div"), first = -1, last = -1;
         box.className = "nw-steps nw-tl" + (timed ? "" : " nw-tl-notime");
         legs.forEach(function(l, i) { if (isTransitLeg(l)) { if (first < 0) first = i; last = i; } });
@@ -2588,7 +2649,7 @@ function encodePolyline(latlngs, precision) {
         function shown(leg) { return getLegDurationSec(leg) >= 30; }
         function move(row, leg, intro) {
           var bike = isBikeLeg(String(leg.mode || "").toUpperCase());
-          return step(row, bike ? "bike" : "walk", bike ? BIKE_COLOR : WALK_COLOR, (intro || "") + iconHtml(bike ? "bike" : "walk") + " " + moveText(leg, timed) + ferryNote(leg.ferry, timed) + (note ? '<div class="nw-tl-note">' + note + '</div>' : ''));
+          return step(row, bike ? "bike" : "walk", bike ? BIKE_COLOR : WALK_COLOR, (intro || "") + iconHtml(bike ? "bike" : "walk") + " " + moveText(leg, timed) + ferryNote(leg.ferry, timed) );
         }
         // Plusieurs étapes de suite sans transport : le lieu entre deux n'a pas toujours de nom
         function moves(row, list, ms) {
@@ -2801,10 +2862,10 @@ function encodePolyline(latlngs, precision) {
 }
 
           var itineraries = mode === "TRANSIT,BICYCLE"
-            ? await queryTransitBike(activeCoordsFrom, activeCoordsTo, dateVal, timeVal, arriveByBool, 4)
-            : await queryTransitousPlan(activeCoordsFrom, activeCoordsTo, mode, dateVal, timeVal, arriveByBool, 4, carpoolExcluded(mode), null, mode === "TRANSIT,WALK");
+            ? await queryTransitBike(activeCoordsFrom, activeCoordsTo, dateVal, timeVal, arriveByBool, 8)
+            : await queryTransitousPlan(activeCoordsFrom, activeCoordsTo, mode, dateVal, timeVal, arriveByBool, 8, carpoolExcluded(mode), null, mode === "TRANSIT,WALK");
           if (isStale()) return;
-          var closerTrips = itineraries.closerTrips || [];
+          var closerTrips = itineraries.closerTrips || [], reserveTrips = itineraries.reserve || [];
           if (mode === "TRANSIT,WALK") {
             closerTrips = await findCloserStopTrips(itineraries, activeCoordsFrom, activeCoordsTo, dateVal, timeVal, arriveByBool, carpoolExcluded(mode));
             if (isStale()) return;
@@ -2898,6 +2959,23 @@ function encodePolyline(latlngs, precision) {
           }
           if (closerTrips.length) itineraries = keepBetterCloserTrips(itineraries, Date.parse(wantedIso), arriveByBool);
           itineraries = dropDominatedTrips(itineraries);
+          if (wantedIso) itineraries = keepRequestedDay(itineraries, Date.parse(wantedIso), arriveByBool);
+          // Transports + Vélo : trop peu de trajets restants, on calcule ceux de la réserve (jamais dans les autres cas, pour ne pas ajouter de requêtes)
+          var missing = RESERVE_MAX_TRIPS - itineraries.filter(function(it) { return transitLegsOf(it).length; }).length;
+          if (wantedIso && reserveTrips.length && missing > 0) {
+            await rerouteTransitBikeLegsOnRoad(reserveTrips);
+            if (isStale()) return;
+            await enrichItinerariesWithElevation(reserveTrips);
+            if (isStale()) return;
+            reserveTrips.forEach(retimeItinerary);
+            reserveTrips.forEach(markTightTransfers);
+            reserveTrips = reserveTrips.filter(function(it) {
+              return arriveByBool ? parseMotisTimeMs(it.endTime) < Date.parse(wantedIso) + 60000 : parseMotisTimeMs(it.startTime) >= Date.parse(wantedIso) - DEPART_TOLERANCE_MS;
+            });
+            var already = itineraries;
+            reserveTrips = dropDominatedTrips(already.concat(reserveTrips)).filter(function(it) { return already.indexOf(it) === -1; }).slice(0, missing);
+            itineraries = keepRequestedDay(already.concat(reserveTrips), Date.parse(wantedIso), arriveByBool);
+          }
 
           // Bandeau si le trajet le plus proche est à plus d'une heure de l'horaire demandé
           var transitOnly = itineraries.filter(function(it) { return (it.legs || []).some(isTransitLeg); });
@@ -2925,16 +3003,7 @@ function encodePolyline(latlngs, precision) {
           // Le plus rapide en tête de liste, les autres restent dans l'ordre des départs
           sortedItineraries = [fastestIt].concat(sortedItineraries.filter(function(it) { return it !== fastestIt; }));
 
-          var bikeOnBoardNote = (mode === "TRANSIT,BICYCLE" && transitOnly.length) ? '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("bike") + ' <strong>Vélo à bord</strong> : vérifiez auprès du transporteur que le vélo est accepté (réservation souvent obligatoire en TGV et en car longue distance).</div>' : "";
-
-          // Trajet finissant à vélo : le tracé s'arrête au bord d'une route, l'approche à pied n'est pas comptée
-          var endsByBike = !isReversedFalaise && sortedItineraries.some(function(it) {
-            var last = (it.legs || [])[(it.legs || []).length - 1];
-            return last && isBikeLeg(String(last.mode || "").toUpperCase());
-          });
-          var approachNote = endsByBike ? '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("walk") + ' <strong>Marche</strong> : Dans le cas d\'une falaise d\'escalade, marche d\'approche finale non décrite ici et non comptée dans la durée.</div>' : "";
-
-          resultsDiv.innerHTML = headerHtml + brouterFallbackBanner + '<div class="nw-hint" style="margin-bottom:8px;">' + iconHtml("bulb") + ' ' + (TRAJETS_COMPACTS ? "Choisissez un trajet pour voir son détail et son tracé" : "Résultats : cliquez sur un trajet pour afficher son tracé") + '</div>' + approachNote + bikeOnBoardNote;
+          resultsDiv.innerHTML = headerHtml + brouterFallbackBanner + travelNotesHtml(mode, sortedItineraries);
           var fastestDrawn = !routeErased; // faux si un lieu a été modifié pendant le calcul
           if (fastestDrawn) drawItineraryOnMap(fastestIt, activeCoordsFrom, activeCoordsTo, fromTitle, destTitle);
 
@@ -2986,7 +3055,7 @@ function encodePolyline(latlngs, precision) {
                 // Un trajet refermé au-dessus ne doit pas faire sauter celui qu'on vient de toucher ; refermé depuis le bas, il reste visible
                 window.scrollBy(0, card.getBoundingClientRect().top - (willOpen ? topBefore : Math.max(topBefore, 80)));
                 // Trajet ouvert : la vue se centre dessus ; s'il est plus haut que l'écran, elle se cale sur son début
-                if (willOpen) scrollToEl(card, card.offsetHeight + 100 <= window.innerHeight ? "center" : "start");
+                if (willOpen) scrollToEl(card, card.offsetHeight + siteMenuPx() + 20 <= window.innerHeight ? "center" : "start");
               };
               card.addEventListener("click", function(e) {
                 if (e.target.closest("button, a")) return;
