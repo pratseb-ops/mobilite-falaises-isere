@@ -419,6 +419,9 @@
       // Point libre « large » (arrivée pointée sur la carte ou saisie en GPS) : tolérance SNAP_CLIFF_M à vélo, comme une falaise.
       // Une adresse postale est au bord d'une rue : tolérance serrée. L'indicateur suit le point lors d'une inversion.
       var looseFrom = false, looseTo = false;
+      // Points choisis sur la carte, saisis en GPS ou donnés par « Ma position », repérés par leurs coordonnées (ils le restent donc après une inversion) :
+      // ils peuvent être en montagne, leur marche est contrôlée comme côté falaise (avoidHardTrails)
+      var freePoints = {};
       var arrivalMode = "falaise";
       var tabFalaise = document.getElementById("tab-falaise");
       var tabAdresse = document.getElementById("tab-adresse");
@@ -1389,7 +1392,7 @@
         navigator.geolocation.getCurrentPosition(
           function(pos) {
             var lat = Number(pos.coords.latitude.toFixed(6)), lng = Number(pos.coords.longitude.toFixed(6));
-            coordsFrom = lat + "," + lng; looseFrom = false; fromInput.value = "Ma position actuelle";
+            coordsFrom = lat + "," + lng; freePoints[coordsFrom] = true; looseFrom = false; fromInput.value = "Ma position actuelle";
             fromHint.style.color = "#2e7d32"; fromHint.textContent = "Position GPS détectée (" + lat + ", " + lng + ").";
             btnGeoloc.disabled = false; btnGeoloc.innerHTML = iconHtml("locate") + " Ma position";
             document.getElementById("nw-from-list").style.display = "none";
@@ -1500,6 +1503,7 @@
         var kind = pickTarget;
         var lat = Number(e.latlng.lat.toFixed(6)), lng = Number(e.latlng.lng.toFixed(6));
         var coords = lat + "," + lng;
+        freePoints[coords] = true;
         var fallbackLabel = "Point sélectionné (" + lat + ", " + lng + ")";
         eraseRoute();
 
@@ -1625,6 +1629,7 @@
           eraseRoute();
           var gps = parseGpsInput(query);
           if (gps) {
+            freePoints[gps.lat + "," + gps.lng] = true;
             setCoords(gps.lat + "," + gps.lng, true);
             list.style.display = "none";
             hintEl.style.color = "#2e7d32";
@@ -1948,7 +1953,7 @@ async function fetchWalkRoute(from, to, strict) {
 // Transitous ignore la difficulté des sentiers. Longueur (m) de sentier plus difficile que HIKING_MAX dans une marche, d'après Valhalla (OpenStreetMap).
 var HARD_TRAIL_MIN_M = 20;     // en dessous : imprécision du calage sur la carte
 var TRAIL_CHECK_MIN_M = 100;   // marche plus courte : non contrôlée
-var ADDRESS_CHECK_MIN_M = 1000; // du côté d'une adresse, quand l'autre bout est une falaise
+var ADDRESS_CHECK_MIN_M = 1000; // ... du côté d'une adresse
 var hardTrailCache = {}, safeWalkCache = {}; // une même marche n'est demandée qu'une fois
 // Requête Valhalla renvoyée une fois si la connexion échoue ou si le serveur est saturé ; une réponse « pas de chemin » (HTTP 400) est définitive
 async function twice(ask) {
@@ -2407,8 +2412,8 @@ function encodePolyline(latlngs, precision) {
       // Sans autre chemin, le trajet est retiré (« hardTrail »). Si la difficulté n'a pas pu être contrôlée, le trajet le signale.
       async function avoidHardTrails(itineraries, checkOnly) {
         var tasks = [];
-        // Côté adresse, face à une falaise : seules les marches d'au moins 1 km sont contrôlées (hameau, refuge...), pour ménager Valhalla, serveur public gratuit
-        var checkStart = isReversedFalaise || looseFrom || arrivalMode === "adresse", checkEnd = !isReversedFalaise || looseTo;
+        // Côté adresse : seules les marches d'au moins 1 km sont contrôlées (hameau, refuge...), pour ménager Valhalla, serveur public gratuit
+        var checkStart = isReversedFalaise || !!freePoints[coordsFrom], checkEnd = (!isReversedFalaise && arrivalMode === "falaise") || !!freePoints[coordsToFree];
         itineraries.forEach(function(it) {
           var legs = it.legs || [], ends = legs.length > 1 ? [legs[0], legs[legs.length - 1]].filter(function(l, i) { return (i ? checkEnd : checkStart) || l.distance >= ADDRESS_CHECK_MIN_M; }) : legs.slice(0, 1);
           ends.forEach(function(leg) {
