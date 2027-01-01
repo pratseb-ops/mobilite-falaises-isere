@@ -1750,6 +1750,9 @@
             if (seen[key]) return false;
             return (seen[key] = true);
           }).slice(0, MORE_MAX_TRIPS);
+          // Le plus rapide de la page ne doit pas être perdu parce que d'autres, moins rapides, partent avant lui
+          var quickest = candidates.reduce(function(a, b) { return a && E(a) - S(a) <= E(b) - S(b) ? a : b; }, null);
+          if (quickest && better.indexOf(quickest) === -1 && E(quickest) - S(quickest) <= Math.min.apply(null, found.concat(better).map(function(it) { return E(it) - S(it); })) - 5 * 60000) better.push(quickest);
           // Ces durées comptent la marche comme si tout était plat : un téléphérique y paraît à peine meilleur que la montée
           // à pied. On ajoute donc le premier trajet court en téléphérique, sans le comparer, s'il n'y en a pas déjà un.
           var firstCable = candidates.filter(isShortCableTrip)[0];
@@ -2040,7 +2043,7 @@ function encodePolyline(latlngs, precision) {
       var PAGING_MAX_MS = 8000;        // durée maximale de recherche d'autres créneaux
       var MORE_IF_SPAN_UNDER_MS = 90 * 60000; // recherche complémentaire si les trajets trouvés couvrent moins d'1 h 30
       var MORE_MAX_GAP_MS = 3 * 3600000;      // ... sans dépasser 3 h d'écart avec l'heure demandée
-      var MORE_MAX_TRIPS = 3;                 // ... et 3 trajets ajoutés au plus
+      var MORE_MAX_TRIPS = 3;                 // ... et 3 trajets ajoutés au plus, plus le plus rapide s'il n'en fait pas partie
       var CLOSER_MIN_CLIMB_M = 150;    // arrêt plus proche recherché si la marche finale monte d'au moins 150 m
       var CLOSER_WALK_RATIO = 0.7;     // ... avec une marche finale limitée à 70 % de celle du meilleur trajet
       var CLOSER_MIN_WALK_SEC = 900;   // ... mais jamais moins de 15 min
