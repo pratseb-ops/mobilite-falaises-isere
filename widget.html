@@ -33,6 +33,7 @@
     #nw-geoloc-btn{padding:0 12px;background:#e6f0f7;border:1px solid #9fb3c8;color:#005587;border-radius:6px;font-size:.85rem;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
     #nw-geoloc-btn:hover{background:#d0e2f0;border-color:#005587}
     #nw-geoloc-btn:disabled{opacity:.6;cursor:wait}
+    .nw-tl-info{margin-top:8px;font-size:.88rem;color:#486581}
     .nw-tabs{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}
     .nw-tabs .nw-tab{min-width:150px}
     .nw-tabs .nw-pick-btn{flex:0 0 auto}
@@ -366,6 +367,7 @@
 
       var FLUX_JSON_FALAISES   = "https://ffmect38.fr/map-data/?terms=&type=&status=&zone=";
       var API_TRANSITOUS_PLAN  = "https://api.transitous.org/api/v6/plan";
+      var API_TRANSITOUS_STOPS = "https://api.transitous.org/api/v6/map/stops";
       var API_ELEVATION_URL    = "https://api.open-meteo.com/v1/elevation";
       // Adresses et lieux : service de l'IGN, qui a repris l'API Adresse (api-adresse.data.gouv.fr), puis Photon (OpenStreetMap) en complément
       var API_ADRESSE_URL      = "https://data.geopf.fr/geocodage/search";
@@ -1760,11 +1762,11 @@
           return better;
         } catch (e) { console.warn(e); return []; }
       }
-      async function queryTransitousPlan(fromCoords, toCoords, mode, dateStr, timeStr, arriveBy, numItin, excludeCarpool, skipReverse, lookFurther, maxFinalWalkSec) {
+      async function queryTransitousPlan(fromCoords, toCoords, mode, dateStr, timeStr, arriveBy, numItin, excludeCarpool, skipReverse, lookFurther, maxFinalWalkSec, maxFirstWalkSec) {
         // Retour depuis une falaise, ou depuis un point choisi sur la carte ou saisi en GPS : l'arrêt peut être loin, comme à l'aller.
         // Une adresse ou un arrêt garde 1 h. Transitous plafonne lui-même ces durées (2 h au 28/12/2026).
         var fromFarSite = isReversedFalaise || (arrivalMode === "adresse" && looseFrom);
-        var maxFirstLegSec = fromFarSite ? "10800" : "3600";
+        var maxFirstLegSec = maxFirstWalkSec ? String(maxFirstWalkSec) : fromFarSite ? "10800" : "3600";
         var params = new URLSearchParams({
           fromPlace: fromCoords,
           toPlace: toCoords,
@@ -1817,7 +1819,7 @@
         }
         // On feuillette les créneaux suivants/précédents (curseurs de page Transitous) :
         // on continue jusqu'à disposer de quelques trajets utilisables, que le covoiturage soit inclus ou non
-        if (mode !== "BICYCLE,WALK" && !maxFinalWalkSec) {
+        if (mode !== "BICYCLE,WALK" && !maxFinalWalkSec && !maxFirstWalkSec) {
           var countUsable = function(l) {
             return l.filter(function(it) {
               return (it.legs || []).some(isTransitLeg) && !(excludeCarpool && itineraryHasCarpool(it));
@@ -1878,7 +1880,16 @@ var BROUTER_SERVERS = [
   { name: "BRouter Damsy", url: "https://brouter.damsy.net/api/brouter" }
 ];
 
+// Valhalla (serveur public FOSSGIS) admet 1 requête par seconde et par utilisateur, avec des pointes de 10 : au-delà de 9 d'affilée, on espace
+var VALHALLA_BURST = 9, VALHALLA_GAP_MS = 1100, valhallaNextMs = 0;
+function valhallaSlot() {
+  var now = Date.now();
+  valhallaNextMs = Math.max(valhallaNextMs, now - (VALHALLA_BURST - 1) * VALHALLA_GAP_MS) + VALHALLA_GAP_MS;
+  var waitMs = valhallaNextMs - VALHALLA_GAP_MS - now;
+  return waitMs > 0 ? new Promise(function(resolve) { setTimeout(resolve, waitMs); }) : Promise.resolve();
+}
 async function fetchWithTimeout(url, options, timeoutMs) {
+  if (url.indexOf("https://valhalla1.openstreetmap.de/") === 0) await valhallaSlot();
   var controller = new AbortController();
   var id = setTimeout(function() { controller.abort(); }, timeoutMs || 6000);
   try {
@@ -1897,9 +1908,10 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 var SNAP_CLIFF_M = 450, SNAP_STOP_M = 50;
 
 // Trajet entièrement à pied : Valhalla d'abord, OSRM en secours. Mêmes 4,25 km/h à plat que la marche des autres modes ; le relief est ajouté ensuite.
-// Difficulté maximale des sentiers (échelle suisse, OpenStreetMap) : 3 = « randonnée en montagne exigeante » (T3, choix de Sébastien, 31/12/2026). OSRM n'a pas ce réglage.
+// RÉGLAGE : difficulté maximale des sentiers à pied, de 1 (T1) à 5 (T5), pour tous les modes ; les textes affichés suivent. Échelle suisse, OpenStreetMap : 3 = « randonnée en montagne exigeante » (T3, choix de Sébastien, 31/12/2026). OSRM n'a pas ce réglage.
 var HIKING_MAX = 3;
-async function fetchWalkRoute(from, to) {
+// strict : pas de secours par OSRM, qui ignore la difficulté des sentiers.
+async function fetchWalkRoute(from, to, strict) {
   var lastError = null, walk = function(latlngs, distM, ferry, server) {
     var walkM = ferry ? Math.max(0, distM - ferry.distance) : distM;
     return { latlngs: latlngs, distance: walkM, flatSec: Math.round(walkM / 1.18), ferry: ferry, sourceServer: server };
@@ -1919,13 +1931,58 @@ async function fetchWalkRoute(from, to) {
     var trip = (await res.json()).trip, pts = decodePolyline(trip.legs[0].shape, 6), dist = Math.round((trip.summary.length || 0) * 1000);
     if (pts.length >= 2 && dist > 0) return walk(pts, dist, valhallaFerry(trip.legs[0]), "Valhalla OSM");
   } catch (e) { lastError = e; }
+  if (strict) throw lastError || new Error("aucun chemin trouvé");
   try {
     var resO = await fetchWithTimeout("https://routing.openstreetmap.de/routed-foot/route/v1/driving/" + from[1].toFixed(6) + "," + from[0].toFixed(6) + ";" + to[1].toFixed(6) + "," + to[0].toFixed(6) + "?overview=false&steps=true&geometries=polyline", {}, 10000);
     if (!resO.ok) throw new Error("OSRM HTTP " + resO.status);
     var route = (await resO.json()).routes[0], track = osrmStepsTrack(route);
-    if (track.latlngs.length >= 2 && route.distance > 0) return walk(track.latlngs, Math.round(route.distance), track.ferry, "OSRM à pied OSM");
+    if (track.latlngs.length >= 2 && route.distance > 0) return walk(track.latlngs, Math.round(route.distance), track.ferry, "OSRM à pied OSM (difficulté des sentiers non vérifiée)");
   } catch (e2) { lastError = e2; }
   throw lastError || new Error("aucun chemin trouvé");
+}
+
+// Transitous ignore la difficulté des sentiers. Longueur (m) de sentier plus difficile que HIKING_MAX dans une marche, d'après Valhalla (OpenStreetMap).
+var HARD_TRAIL_MIN_M = 20;     // en dessous : imprécision du calage sur la carte
+var TRAIL_CHECK_MIN_M = 100;   // marche plus courte : non contrôlée
+var ADDRESS_CHECK_MIN_M = 1000; // du côté d'une adresse, quand l'autre bout est une falaise
+var hardTrailCache = {}, safeWalkCache = {}; // une même marche n'est demandée qu'une fois
+// Requête Valhalla renvoyée une fois si la connexion échoue ou si le serveur est saturé ; une réponse « pas de chemin » (HTTP 400) est définitive
+async function twice(ask) {
+  try { return await ask(); }
+  catch (e) { if (/HTTP 4(?!29)/.test(e.message)) throw e; }
+  await new Promise(function(resolve) { setTimeout(resolve, 1000); });
+  return ask();
+}
+function hardTrailM(points) {
+  var shape = encodePolyline(points, 6);
+  if (!hardTrailCache[shape]) {
+    hardTrailCache[shape] = twice(function() { return fetchWithTimeout("https://valhalla1.openstreetmap.de/trace_attributes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        encoded_polyline: shape, shape_match: "walk_or_snap", costing: "pedestrian",
+        costing_options: { pedestrian: { max_hiking_difficulty: 6 } },
+        directions_options: { units: "km" },
+        filters: { attributes: ["edge.sac_scale", "edge.length"], action: "include" }
+      })
+    }, 8000).then(function(res) {
+      if (!res.ok) throw new Error("Valhalla HTTP " + res.status);
+      return res.json();
+    }); }).then(function(data) {
+      if (!data.edges || !data.edges.length) throw new Error("Valhalla : difficulté inconnue");
+      return data.edges.reduce(function(m, e) { return m + ((e.sac_scale || 0) > HIKING_MAX ? (e.length || 0) * 1000 : 0); }, 0);
+    });
+    hardTrailCache[shape].catch(function() { delete hardTrailCache[shape]; }); // échec : nouvel essai au calcul suivant
+  }
+  return hardTrailCache[shape];
+}
+function safeWalkRoute(from, to) {
+  var key = [from.lat, from.lon, to.lat, to.lon].map(function(v) { return Number(v).toFixed(6); }).join(",");
+  if (!safeWalkCache[key]) {
+    safeWalkCache[key] = twice(function() { return fetchWalkRoute([from.lat, from.lon], [to.lat, to.lon], true); });
+    safeWalkCache[key].catch(function() { delete safeWalkCache[key]; });
+  }
+  return safeWalkCache[key];
 }
 
 // Trajet vélo rendu par un moteur : distance et durée à plat (5 m/s, soit 18 km/h) sans la traversée en ferry, s'il y en a une
@@ -2341,6 +2398,166 @@ function encodePolyline(latlngs, precision) {
         });
       }
 
+      // Marches de début et de fin : celles qui passent par un sentier T4 ou plus sont recalculées par des sentiers T3 au maximum.
+      // checkOnly : contrôle sans recalcul, les marches concernées sont seulement repérées (« hardWalk »).
+      // Sans autre chemin, le trajet est retiré (« hardTrail »). Si la difficulté n'a pas pu être contrôlée, le trajet le signale.
+      async function avoidHardTrails(itineraries, checkOnly) {
+        var tasks = [];
+        // Côté adresse, face à une falaise : seules les marches d'au moins 1 km sont contrôlées (hameau, refuge...), pour ménager Valhalla, serveur public gratuit
+        var checkStart = isReversedFalaise || looseFrom || arrivalMode === "adresse", checkEnd = !isReversedFalaise || looseTo;
+        itineraries.forEach(function(it) {
+          var legs = it.legs || [], ends = legs.length > 1 ? [legs[0], legs[legs.length - 1]].filter(function(l, i) { return (i ? checkEnd : checkStart) || l.distance >= ADDRESS_CHECK_MIN_M; }) : legs.slice(0, 1);
+          ends.forEach(function(leg) {
+            if (!isWalkLeg(String(leg.mode || "").toUpperCase()) || !(leg.distance >= TRAIL_CHECK_MIN_M) || leg.safeWalk) return;
+            var pts = trailPoints(leg);
+            if (pts.length < 2) return;
+            tasks.push(hardTrailM(pts).then(function(hardM) {
+              leg.hardWalk = hardM >= HARD_TRAIL_MIN_M;
+              if (!leg.hardWalk || checkOnly) return;
+              if (!leg.from || !leg.to || typeof leg.from.lat !== "number" || typeof leg.to.lat !== "number") { it.hardTrail = true; return; }
+              return safeWalkRoute(leg.from, leg.to).then(function(w) {
+                var a = w.latlngs[0], b = w.latlngs[w.latlngs.length - 1], before = getLegDurationSec(leg);
+                // Partie sans chemin jusqu'au point demandé : comptée à plat, comme le fait Transitous
+                var gapM = distanceM([leg.from.lat, leg.from.lon], a) + distanceM([leg.to.lat, leg.to.lon], b);
+                leg.safeWalk = true;
+                leg.hardWalk = false;
+                leg.distance = w.distance;
+                leg.duration = Math.round((w.distance + gapM) / 1.18);
+                leg.adjustedDuration = null;
+                delete leg.dPlus;
+                delete leg.dMinus;
+                leg.legGeometry = { points: encodePolyline(w.latlngs, 5), precision: 5 };
+                leg.steps = [];
+                it.duration = Math.max(60, (it.duration || Math.round((parseMotisTimeMs(it.endTime) - parseMotisTimeMs(it.startTime)) / 1000)) + leg.duration - before);
+              }).catch(function(e) { console.warn(e); it.hardTrail = true; });
+            }, function(e) { console.warn(e); leg.trailUnchecked = true; }));
+          });
+        });
+        await Promise.all(tasks);
+      }
+      // Points de la marche situés sur un chemin d'OpenStreetMap, sans les raccords en ligne droite du début et de la fin
+      function trailPoints(leg) {
+        var pts = legTrackPoints(leg), onWay = {}, known = false;
+        (leg.steps || []).forEach(function(s) {
+          if (!s.osmWay || !s.polyline || !s.polyline.points) return;
+          known = true;
+          decodePolyline(s.polyline.points, s.polyline.precision || 6).forEach(function(p) { onWay[p[0].toFixed(6) + "," + p[1].toFixed(6)] = true; });
+        });
+        var kept = known ? pts.filter(function(p) { return onWay[p[0].toFixed(6) + "," + p[1].toFixed(6)]; }) : pts;
+        return kept.length >= 2 ? kept : pts;
+      }
+      function trailNote(it) {
+        var legs = it.legs || [], notes = "";
+        if (legs.some(function(l) { return l.safeWalk; })) notes += '<div class="nw-tl-info">' + iconHtml("info") + ' Marche recalculée pour éviter un sentier de difficulté T' + (HIKING_MAX + 1) + ' ou plus.</div>';
+        if (legs.some(function(l) { return l.trailUnchecked; })) notes += '<div class="nw-tight">⚠️ La difficulté des sentiers n\'a pas pu être contrôlée : la marche peut passer par un sentier T' + (HIKING_MAX + 1) + ' ou plus.</div>';
+        return notes;
+      }
+
+      // Transitous choisit ses arrêts en croyant les sentiers T4 praticables. Quand une marche a dû être recalculée, on cherche donc l'arrêt
+      // le plus proche de la falaise par un chemin sans T4 (arrêts : Transitous, distances à pied : Valhalla), puis les trajets qui le desservent.
+      var SAFE_STOP_RADIUS_M = 3500, SAFE_STOP_MAX = 34, SAFE_STOP_ENDS_MAX = 14; // arrêts examinés : rayon à vol d'oiseau, nombre, arrêts des trajets à corriger (Valhalla : 50 points au plus)
+      var SAFE_STOP_RATIO = 0.7;       // arrêt retenu s'il réduit la marche à 70 % au plus de la meilleure marche déjà trouvée
+      var SAFE_STOP_NEXT_M = 300;      // second arrêt essayé si le premier n'est pas desservi ce jour-là : au moins à cette distance du premier
+      var SAFE_STOP_TRIPS = 8;
+      async function findSafeStopTrips(itineraries, fromCoords, toCoords, dateStr, timeStr, arriveBy, excludeCarpool) {
+        try {
+          var atStart = isReversedFalaise, known = {}, bestM = Infinity, site = (atStart ? fromCoords : toCoords).split(",").map(Number);
+          var farEnd = function(it) { return it.legs[atStart ? 0 : it.legs.length - 1]; };
+          var stopOf = function(leg) { return atStart ? leg.to : leg.from; };
+          var hardTrips = itineraries.filter(function(it) { var l = farEnd(it); return l.hardWalk && stopOf(l) && typeof stopOf(l).lat === "number"; });
+          var iso = dateStr && timeStr ? parisLocalToIso(dateStr, timeStr) : null;
+          if (!hardTrips.length || !iso) return [];
+          itineraries.forEach(function(it) {
+            if (!transitLegsOf(it).length) return;
+            known[transitSignature(it)] = true;
+            if (!farEnd(it).hardWalk && !farEnd(it).trailUnchecked) bestM = Math.min(bestM, isTransitLeg(farEnd(it)) ? 0 : farEnd(it).distance || 0);
+          });
+          // 1. Arrêts autour de la falaise
+          var dLat = SAFE_STOP_RADIUS_M / 111195, dLon = dLat / Math.cos(site[0] * Math.PI / 180);
+          var box = new URLSearchParams({ min: (site[0] - dLat).toFixed(5) + "," + (site[1] + dLon).toFixed(5), max: (site[0] + dLat).toFixed(5) + "," + (site[1] - dLon).toFixed(5) });
+          var res = await fetchWithTimeout(API_TRANSITOUS_STOPS + "?" + box.toString(), {}, 8000);
+          if (!res.ok) throw new Error("arrêts : HTTP " + res.status);
+          var byName = {}, stops = [];
+          (await res.json()).forEach(function(p) {
+            if (typeof p.lat !== "number" || typeof p.lon !== "number") return;
+            var s = { name: p.name || "", lat: p.lat, lon: p.lon, air: distanceM(site, [p.lat, p.lon]) };
+            if (s.air > SAFE_STOP_RADIUS_M || s.air > bestM * SAFE_STOP_RATIO) return;
+            if (!byName[s.name]) { byName[s.name] = s; stops.push(s); } // les deux sens d'un même arrêt ne comptent qu'une fois
+          });
+          stops = stops.sort(function(a, b) { return a.air - b.air; }).slice(0, SAFE_STOP_MAX);
+          if (!stops.length) return [];
+          // 2. Distance à pied sans T4 entre chaque arrêt et la falaise, en une seule requête ; les arrêts des trajets à corriger y sont joints
+          var ends = [];
+          hardTrips.forEach(function(it) {
+            var p = stopOf(farEnd(it)), e = ends.filter(function(x) { return x.lat === p.lat && x.lon === p.lon; })[0];
+            if (!e && ends.length < SAFE_STOP_ENDS_MAX) ends.push(e = { lat: p.lat, lon: p.lon });
+            it.safeEnd = e;
+          });
+          var asked = stops.concat(ends), places = asked.map(function(s) { return { lat: s.lat, lon: s.lon }; }), crag = [{ lat: site[0], lon: site[1] }];
+          var matrix = await twice(async function() {
+            var resM = await fetchWithTimeout("https://valhalla1.openstreetmap.de/sources_to_targets", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sources: atStart ? crag : places, targets: atStart ? places : crag, costing: "pedestrian", costing_options: { pedestrian: { max_hiking_difficulty: HIKING_MAX, use_ferry: 0 } } })
+            }, 10000);
+            if (!resM.ok) throw new Error("Valhalla HTTP " + resM.status);
+            return (await resM.json()).sources_to_targets;
+          });
+          asked.forEach(function(s, i) { var c = atStart ? matrix[0][i] : matrix[i][0]; s.walkM = c && typeof c.distance === "number" ? c.distance * 1000 : Infinity; });
+          ends.forEach(function(e) { bestM = Math.min(bestM, e.walkM); });
+          stops = stops.filter(function(s) { return s.walkM <= bestM * SAFE_STOP_RATIO; }).sort(function(a, b) { return a.walkM - b.walkM; });
+          // 3. Trajets jusqu'à cet arrêt (ou depuis lui), dont la marche est remplacée par le chemin sans T4. Un second arrêt au plus.
+          var wantedMs = Date.parse(iso), tried = [];
+          for (var i = 0; i < stops.length && tried.length < 2; i++) {
+            var stop = stops[i];
+            if (tried.some(function(t) { return distanceM([t.lat, t.lon], [stop.lat, stop.lon]) < SAFE_STOP_NEXT_M; })) continue;
+            tried.push(stop);
+            // Heure décalée du temps de marche quand l'heure demandée est celle du côté falaise (montée estimée)
+            var shiftMs = atStart && !arriveBy ? stop.walkM / 1.18 * 1000 : !atStart && arriveBy ? -stop.walkM / 1.18 * 1600 : 0;
+            var at = new Date(wantedMs + shiftMs), coords = stop.lat + "," + stop.lon;
+            var found = await queryTransitousPlan(atStart ? coords : fromCoords, atStart ? toCoords : coords, "TRANSIT,WALK", at.toLocaleDateString("en-CA", { timeZone: TZ_FR }), formatTimestampTime(at.getTime()), arriveBy, SAFE_STOP_TRIPS, excludeCarpool, null, false, atStart ? null : 900, atStart ? 900 : null);
+            found = dropPointlessTrips(found.filter(function(it) { return transitLegsOf(it).length && !known[transitSignature(it)]; }), wantedMs, arriveBy);
+            var built = (await Promise.all(found.map(function(it) { return joinSafeWalk(it, site, atStart).catch(function(e) { console.warn(e); return null; }); }))).filter(Boolean);
+            if (built.some(function(it) { return isRequestedDay(it, wantedMs, arriveBy); })) { dropHopeless(hardTrips, built, atStart); return built; }
+          }
+          return [];
+        } catch (e) { console.warn(e); return []; } // recherche facultative : les trajets déjà trouvés suffisent
+      }
+      // Inutile de recalculer la marche d'un trajet qui, même à plat, serait battu par un trajet passant par le bon arrêt :
+      // celui-ci part plus tard, arrive plus tôt et gagne au moins 10 min (même règle que dropDominatedTrips).
+      function dropHopeless(hardTrips, built, atStart) {
+        hardTrips.forEach(function(it) {
+          var t = transitLegsOf(it), walkMs = it.safeEnd ? it.safeEnd.walkM / 1.18 * 1000 : 0;
+          if (!t.length || !walkMs) return;
+          var s = atStart ? getLegStartMs(t[0]) - walkMs : parseMotisTimeMs(it.startTime), e = atStart ? parseMotisTimeMs(it.endTime) : getLegEndMs(t[t.length - 1]) + walkMs;
+          it.hopeless = built.some(function(b) {
+            var bs = parseMotisTimeMs(b.startTime), be = parseMotisTimeMs(b.endTime);
+            return bs >= s && be <= e && (e - s) - (be - bs) >= 600000;
+          });
+        });
+      }
+      // Relie l'arrêt de montée ou de descente à la falaise par un chemin sans T4
+      async function joinSafeWalk(it, site, atStart) {
+        var legs = it.legs, t = transitLegsOf(it), crag = { name: atStart ? "START" : "END", lat: site[0], lon: site[1] };
+        var stop = atStart ? t[0].from : t[t.length - 1].to, w = await (atStart ? safeWalkRoute(crag, stop) : safeWalkRoute(stop, crag));
+        var a = w.latlngs[0], b = w.latlngs[w.latlngs.length - 1], from = atStart ? crag : stop, to = atStart ? stop : crag;
+        var sec = Math.round((w.distance + distanceM([from.lat, from.lon], a) + distanceM([to.lat, to.lon], b)) / 1.18);
+        var walk = { mode: "WALK", from: from, to: to, distance: w.distance, duration: sec, safeWalk: true, steps: [], legGeometry: { points: encodePolyline(w.latlngs, 5), precision: 5 } };
+        var startMs, endMs;
+        if (atStart) {
+          endMs = getLegStartMs(t[0]); startMs = endMs - sec * 1000;
+          it.legs = [walk].concat(legs.slice(legs.indexOf(t[0])));
+          it.startTime = new Date(startMs).toISOString();
+        } else {
+          startMs = getLegEndMs(t[t.length - 1]); endMs = startMs + sec * 1000;
+          it.legs = legs.slice(0, legs.indexOf(t[t.length - 1]) + 1).concat(walk);
+          it.endTime = new Date(endMs).toISOString();
+        }
+        walk.startTime = new Date(startMs).toISOString(); walk.endTime = new Date(endMs).toISOString();
+        it.duration = Math.round((parseMotisTimeMs(it.endTime) - parseMotisTimeMs(it.startTime)) / 1000);
+        return it;
+      }
+
       async function calculateBikeFallbackOSRM(fromCoordsStr, toCoordsStr, fromTitle, destTitle, headerHtml, fallbackBottomHtml, resultsDiv, isStale) {
         var fParts = fromCoordsStr.split(",").map(Number), tParts = toCoordsStr.split(",").map(Number);
         var bRoute = await fetchBrouterRoadBike(fParts[0], fParts[1], tParts[0], tParts[1]);
@@ -2385,7 +2602,7 @@ function encodePolyline(latlngs, precision) {
           return (it.legs || []).some(function(l) { return isWalkLeg(String(l.mode || "").toUpperCase()) && (l.distance || 0) >= WALK_NOTE_MIN_M; });
         });
         function add(icon, title, short, text) { gist.push(short); lines.push('<li>' + iconHtml(icon) + ' <strong>' + title + '</strong> : ' + text + '</li>'); }
-        if (!byBike || longWalk) add("walk", "Marche", "sentiers parfois exigeants", "le trajet peut emprunter des sentiers de montagne exigeants (T3, voire plus). Vérifiez leur état et leur difficulté avant de partir.");
+        if (!byBike || longWalk) add("walk", "Marche", "sentiers parfois exigeants", "le trajet peut emprunter des sentiers de montagne exigeants (T" + HIKING_MAX + ", voire plus). Vérifiez leur état et leur difficulté avant de partir.");
         if (byBike) {
           add("bike", "Vélo", (isReversedFalaise ? "marche depuis la falaise" : "marche d'approche") + " pouvant être délicate et non comptabilisée", "trajet par voies cyclables et routes bitumées dans la mesure du possible. " + (isReversedFalaise ? "Le début du trajet, depuis la falaise," : "La fin de l'accès") + " peut emprunter un sentier pédestre non carrossable, voire des sentiers de montagne exigeants (niveau T3). Cette partie n'est le plus souvent pas comptabilisée dans la durée.");
         }
@@ -2920,6 +3137,21 @@ function encodePolyline(latlngs, precision) {
             if (isStale()) return;
           }
 
+          if (mode === "TRANSIT,WALK" && (isReversedFalaise || arrivalMode === "falaise")) {
+            await avoidHardTrails(itineraries, true);
+            if (isStale()) return;
+            var safeStopTrips = await findSafeStopTrips(itineraries, activeCoordsFrom, activeCoordsTo, dateVal, timeVal, arriveByBool, carpoolExcluded(mode));
+            if (isStale()) return;
+            itineraries = itineraries.filter(function(it) { return !it.hopeless; }).concat(safeStopTrips);
+          }
+          await avoidHardTrails(itineraries);
+          if (isStale()) return;
+          itineraries = itineraries.filter(function(it) { return !it.hardTrail; });
+          if (!itineraries.length) {
+            resultsDiv.innerHTML = headerHtml + '<div class="nw-error">Tous les trajets trouvés passent à pied par un sentier de difficulté <strong>T' + (HIKING_MAX + 1) + ' ou plus</strong>, et aucun autre chemin n\'a été trouvé. Ils ne sont pas proposés.</div>' + ouraFallbackHtml;
+            return;
+          }
+
           await enrichItinerariesWithElevation(itineraries);
           if (isStale()) return;
           itineraries.forEach(retimeItinerary);
@@ -2968,6 +3200,9 @@ function encodePolyline(latlngs, precision) {
           if (wantedIso && reserveTrips.length && missing > 0) {
             await rerouteTransitBikeLegsOnRoad(reserveTrips);
             if (isStale()) return;
+            await avoidHardTrails(reserveTrips);
+            if (isStale()) return;
+            reserveTrips = reserveTrips.filter(function(it) { return !it.hardTrail; });
             await enrichItinerariesWithElevation(reserveTrips);
             if (isStale()) return;
             reserveTrips.forEach(retimeItinerary);
@@ -3032,7 +3267,7 @@ function encodePolyline(latlngs, precision) {
             detail.className = "nw-detail";
             detail.innerHTML = headerRowHtml;
             detail.appendChild(stepsDiv);
-            detail.insertAdjacentHTML("beforeend", trackGapNote(it.legs, activeCoordsFrom.split(",").map(Number), activeCoordsTo.split(",").map(Number)) + MAP_BTN_HTML);
+            detail.insertAdjacentHTML("beforeend", trailNote(it) + trackGapNote(it.legs, activeCoordsFrom.split(",").map(Number), activeCoordsTo.split(",").map(Number)) + MAP_BTN_HTML);
             card.appendChild(detail);
 
             function selectCard() {

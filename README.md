@@ -22,7 +22,7 @@ La liste des falaises vient de ffmect38.fr. Pour un autre territoire, modifiez `
 | Service | Rôle |
 |---|---|
 | [Transitous](https://transitous.org) (moteur MOTIS) | Itinéraires et horaires ([sources des données](https://transitous.org/sources/)) |
-| [Valhalla](https://valhalla.github.io/valhalla/) et [OSRM](https://project-osrm.org) (serveurs FOSSGIS), [BRouter](https://brouter.de) | Tracés à vélo ; trajets à pied uniquement (Valhalla et OSRM) |
+| [Valhalla](https://valhalla.github.io/valhalla/) et [OSRM](https://project-osrm.org) (serveurs FOSSGIS), [BRouter](https://brouter.de) | Tracés à vélo ; trajets à pied uniquement (Valhalla et OSRM) ; contrôle de la difficulté des sentiers (Valhalla) |
 | [Open-Meteo](https://open-meteo.com) (CC BY 4.0, données Copernicus), IGN, Valhalla | Altitudes |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright), Plan IGN, [OpenTopoMap](https://opentopomap.org) | Fonds de carte |
 | [IGN Géoplateforme](https://geoservices.ign.fr) (Base Adresse Nationale), [Photon](https://photon.komoot.io) (OpenStreetMap) | Recherche d'adresses et de lieux |
