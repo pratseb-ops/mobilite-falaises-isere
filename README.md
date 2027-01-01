@@ -15,7 +15,7 @@ Widget web pour rejoindre les falaises d'escalade de l'Isère **sans voiture** :
 
 Tout tient dans un seul fichier, `widget.html` (HTML, CSS et JavaScript), sans clé d'accès ni serveur à installer. Copiez son contenu dans une page web, par exemple dans un bloc « HTML personnalisé » de WordPress.
 
-La liste des falaises vient de ffmect38.fr. Pour un autre territoire, modifiez `FLUX_JSON_FALAISES` et le point de départ par défaut (`coordsFrom`) dans le fichier.
+La liste des falaises vient de ffmect38.fr. Pour un autre territoire, modifiez `FLUX_JSON_FALAISES` et le point de départ par défaut (`coordsFrom`) dans le fichier. Le widget transmet à Valhalla le nom de domaine de votre site (en-tête `X-Client-Id`), comme ce serveur le demande.
 
 ## Services utilisés
 

@@ -1881,6 +1881,8 @@ var BROUTER_SERVERS = [
 ];
 
 // Valhalla (serveur public FOSSGIS) admet 1 requête par seconde et par utilisateur, avec des pointes de 10 : au-delà de 9 d'affilée, on espace
+// Valhalla demande aux sites publiés de s'identifier (en-tête X-Client-Id) : nom de domaine du site qui affiche le widget, sans « www. »
+var VALHALLA_CLIENT_ID = location.hostname.replace(/^www\./, "") || "ffmect38.fr";
 var VALHALLA_BURST = 9, VALHALLA_GAP_MS = 1100, valhallaNextMs = 0;
 function valhallaSlot() {
   var now = Date.now();
@@ -1889,11 +1891,13 @@ function valhallaSlot() {
   return waitMs > 0 ? new Promise(function(resolve) { setTimeout(resolve, waitMs); }) : Promise.resolve();
 }
 async function fetchWithTimeout(url, options, timeoutMs) {
-  if (url.indexOf("https://valhalla1.openstreetmap.de/") === 0) await valhallaSlot();
+  var isValhalla = url.indexOf("https://valhalla1.openstreetmap.de/") === 0;
+  if (isValhalla) await valhallaSlot();
   var controller = new AbortController();
   var id = setTimeout(function() { controller.abort(); }, timeoutMs || 6000);
   try {
     var opts = Object.assign({}, options || {}, { signal: controller.signal });
+    if (isValhalla) opts.headers = Object.assign({}, opts.headers, { "X-Client-Id": VALHALLA_CLIENT_ID });
     var res = await fetch(url, opts);
     clearTimeout(id);
     return res;
